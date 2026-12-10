@@ -1,0 +1,305 @@
+diff --git a/gtk3/generate-theme.py b/gtk3/generate-theme.py
+index 8de6a2d..3650f47 100644
+--- a/gtk3/generate-theme.py
++++ b/gtk3/generate-theme.py
+@@ -2,7 +2,7 @@
+ # SPDX-License-Identifier: LGPL-2.1-or-later
+ """Generate a GTK 3.24 or GTK 4 theme from Trinity's palette and QtCurve style settings.
+ 
+-Only writes the explicitly requested output file. No theme selection or desktop
++Only writes explicitly requested CSS files. No theme selection or desktop
+ configuration changes. Rendering is a CSS approximation, not the Qt engine.
+ """
+ import argparse
+@@ -416,19 +416,41 @@ def main():
+     parser.add_argument("--tde-globals", type=Path, default=tde_path(), help="TDE kdeglobals (default: current user's TDE configuration)")
+     parser.add_argument("--style", type=Path, help="QtCurve stylerc; otherwise use the standard search paths")
+     parser.add_argument("--gtk-version", type=int, choices=(3, 4), default=3, help="Target GTK major version (default: 3)")
+-    parser.add_argument("--output", type=Path, required=True, help="Destination gtk.css (the only written file)")
++    destination = parser.add_mutually_exclusive_group(required=True)
++    destination.add_argument("--output", type=Path, help="Destination gtk.css for one GTK version")
++    destination.add_argument("--theme-root", type=Path, help="Generate both gtk-3.0/gtk.css and gtk-4.0/gtk.css below this directory")
+     args = parser.parse_args()
+     try:
+         style = style_path(args.style)
+         palette = args.tde_globals.expanduser()
+-        output = args.output.expanduser()
+-        if output.resolve() == palette.resolve() or (style is not None and output.resolve() == style.resolve()):
+-            raise ValueError("Output must not overwrite an input file")
++        if args.theme_root is not None:
++            root = args.theme_root.expanduser()
++            outputs = {version: root / f"gtk-{version}.0/gtk.css" for version in (3, 4)}
++        else:
++            outputs = {args.gtk_version: args.output.expanduser()}
++        inputs = {palette.resolve()}
++        if style is not None:
++            inputs.add(style.resolve())
++        resolved = set()
++        for output in outputs.values():
++            target = output.resolve()
++            if target in inputs or target in resolved:
++                raise ValueError("Output must not overwrite an input file or another output")
++            if output.exists() and not output.is_file():
++                raise ValueError(f"Not a regular output file: {output}")
++            for parent in output.parents:
++                if parent.exists() and not parent.is_dir():
++                    raise ValueError(f"Not an output directory: {parent}")
++            resolved.add(target)
++        # Read both inputs once and render every requested version before writing.
+         options = read_entries(style) if style else {}
+         theme = Theme(read_entries(palette, "General"), options)
+-        css = theme.render(args.gtk_version)
+-        atomic_write(output, css)
+-        print(f"Palette: {palette}\nQtCurve: {style if style else 'upstream defaults (supported subset)'}\nGTK{args.gtk_version} CSS: {output}")
++        rendered = {version: theme.render(version) for version in outputs}
++        for version, output in outputs.items():
++            atomic_write(output, rendered[version])
++        print(f"Palette: {palette}\nQtCurve: {style if style else 'upstream defaults (supported subset)'}")
++        for version, output in outputs.items():
++            print(f"GTK{version} CSS: {output}")
+         for warning in sorted(theme.warnings):
+             print(f"Warning: {warning}", file=sys.stderr)
+     except (OSError, ValueError) as error:
+diff --git a/gtk3/test_generate_theme.py b/gtk3/test_generate_theme.py
+index 628253a..0ef5748 100644
+--- a/gtk3/test_generate_theme.py
++++ b/gtk3/test_generate_theme.py
+@@ -81,6 +81,64 @@ class ThemeTests(unittest.TestCase):
+             self.assertEqual(output.read_bytes(), original)
+             self.assertEqual(sorted(p.name for p in root.iterdir()), ['gtk.css', 'kdeglobals', 'stylerc'])
+ 
++    def test_combined_theme_cli_matches_single_outputs(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            palette = root / 'kdeglobals'
++            palette.write_text('[General]\n' + '\n'.join(k+'='+v for k,v in PALETTE.items()))
++            style = root / 'stylerc'
++            style.write_text('[General]\nround=none\nappearance=harsh\nsliderWidth=25\n')
++            before = palette.read_bytes(), style.read_bytes()
++            theme_root = root / 'profile with spaces' / 'data/themes/QtCurve-Unified'
++            cmd = [sys.executable, str(SCRIPT), '--tde-globals', str(palette), '--style', str(style)]
++            result = subprocess.run(cmd + ['--theme-root', str(theme_root)], check=True, capture_output=True, text=True)
++            for version in (3, 4):
++                self.assertIn(f'GTK{version} CSS:', result.stdout)
++                output = theme_root / f'gtk-{version}.0/gtk.css'
++                single = root / f'single-{version}.css'
++                subprocess.run(cmd + ['--gtk-version', str(version), '--output', str(single)], check=True, capture_output=True)
++                self.assertEqual(output.read_bytes(), single.read_bytes())
++                self.assertIn('border-radius: 0px', output.read_text())
++            self.assertEqual(before, (palette.read_bytes(), style.read_bytes()))
++            first = (theme_root / 'gtk-3.0/gtk.css').read_bytes(), (theme_root / 'gtk-4.0/gtk.css').read_bytes()
++            style.write_text('round=max\nappearance=flat\n')
++            subprocess.run(cmd + ['--theme-root', str(theme_root)], check=True, capture_output=True)
++            for index, version in enumerate((3, 4)):
++                output = theme_root / f'gtk-{version}.0/gtk.css'
++                self.assertNotEqual(first[index], output.read_bytes())
++                self.assertIn('border-radius: 10px', output.read_text())
++            self.assertEqual(before[0], palette.read_bytes())
++            self.assertEqual(style.read_text(), 'round=max\nappearance=flat\n')
++            self.assertEqual(sorted(str(p.relative_to(theme_root)) for p in theme_root.rglob('*') if p.is_file()), ['gtk-3.0/gtk.css', 'gtk-4.0/gtk.css'])
++
++    def test_combined_theme_rejects_bad_inputs_before_writing(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            palette = root / 'kdeglobals'
++            palette.write_text('[General]\n' + '\n'.join(k+'='+v for k,v in PALETTE.items()))
++            style = root / 'stylerc'
++            style.write_text('round=none\n')
++            theme_root = root / 'theme'
++            cmd = [sys.executable, str(SCRIPT), '--tde-globals', str(palette), '--style', str(style), '--theme-root', str(theme_root)]
++            subprocess.run(cmd, check=True, capture_output=True)
++            paths = [theme_root / f'gtk-{v}.0/gtk.css' for v in (3, 4)]
++            original = [p.read_bytes() for p in paths]
++            palette_original = palette.read_bytes()
++            palette.write_text('[General]\nbackground=invalid\n')
++            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
++            self.assertEqual(original, [p.read_bytes() for p in paths])
++            palette.write_bytes(palette_original)
++            paths[1].unlink()
++            paths[1].symlink_to(style)
++            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
++            self.assertEqual(original[0], paths[0].read_bytes())
++            self.assertEqual(style.read_text(), 'round=none\n')
++            paths[1].unlink()
++            paths[1].mkdir()
++            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
++            self.assertEqual(original[0], paths[0].read_bytes())
++            self.assertNotEqual(subprocess.run(cmd + ['--output', str(root / 'other.css')], capture_output=True).returncode, 0)
++
+     def test_appearance_and_geometry(self):
+         theme = mod.Theme(PALETTE, {'round': 'none', 'appearance': 'flat', 'sliderWidth': '25', 'thin': '0'})
+         css = theme.render()
+diff --git a/qt6/config/CMakeLists.txt b/qt6/config/CMakeLists.txt
+index 8f61db9..b613fb3 100644
+--- a/qt6/config/CMakeLists.txt
++++ b/qt6/config/CMakeLists.txt
+@@ -81,3 +81,8 @@ add_dependencies(qtcurve-configurator-preview qtcurve-qt6)
+ add_dependencies(qtcurve-configurator qtcurve-configurator-preview)
+ configure_file(QtCurveui.rc
+   "${CMAKE_CURRENT_BINARY_DIR}/preview-data/kxmlgui6/QtCurve/QtCurveui.rc" COPYONLY)
++
++# Keep the generator alongside the build-tree launcher. CMake tracks changes
++# to the input; neither the KDE module nor engine packages acquire a dependency.
++configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../../gtk3/generate-theme.py"
++  "${CMAKE_CURRENT_BINARY_DIR}/generate-theme.py" COPYONLY)
+diff --git a/qt6/config/standalone.cpp b/qt6/config/standalone.cpp
+index 8971804..ae09768 100644
+--- a/qt6/config/standalone.cpp
++++ b/qt6/config/standalone.cpp
+@@ -11,6 +11,9 @@
+ #include <QMessageBox>
+ #include <QMetaObject>
+ #include <QPushButton>
++#include <QProcess>
++#include <QStandardPaths>
++#include <QTimer>
+ #include <QScreen>
+ #include <QStyle>
+ #include <QStyleFactory>
+@@ -21,8 +24,9 @@
+ class ConfigDialog final : public QDialog {
+     Q_OBJECT
+ public:
+-    ConfigDialog(QWidget *editor, const QString &path, QWidget *parent = nullptr)
+-        : QDialog(parent), editor_(editor), path_(path)
++    ConfigDialog(QWidget *editor, const QString &path, const QString &themeRoot,
++                 QWidget *parent = nullptr)
++        : QDialog(parent), editor_(editor), path_(path), themeRoot_(themeRoot)
+     {
+         setWindowTitle(tr("QtCurve Unified - test profile"));
+         auto *layout = new QVBoxLayout(this);
+@@ -31,16 +35,40 @@ public:
+         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+         layout->addWidget(label);
+         layout->addWidget(editor_, 1);
+-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::RestoreDefaults |
++        gtkStatus_ = new QLabel(tr("GTK3/GTK4: Apply to generate both test themes."), this);
++        gtkStatus_->setWordWrap(true);
++        gtkStatus_->setTextInteractionFlags(Qt::TextSelectableByMouse);
++        layout->addWidget(gtkStatus_);
++        buttons_ = new QDialogButtonBox(QDialogButtonBox::RestoreDefaults |
+                                              QDialogButtonBox::Apply |
+                                              QDialogButtonBox::Close, this);
+-        layout->addWidget(buttons);
++        layout->addWidget(buttons_);
+         connect(editor_, SIGNAL(changed(bool)), this, SLOT(markChanged(bool)));
+-        connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
++        connect(buttons_->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
+                 this, [this] { QMetaObject::invokeMethod(editor_, "defaults"); dirty_ = true; });
+-        connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked,
++        connect(buttons_->button(QDialogButtonBox::Apply), &QPushButton::clicked,
+                 this, &ConfigDialog::apply);
+-        connect(buttons, &QDialogButtonBox::rejected, this, &ConfigDialog::reject);
++        connect(buttons_, &QDialogButtonBox::rejected, this, &ConfigDialog::reject);
++        connect(&generator_, &QProcess::finished, this,
++                [this](int code, QProcess::ExitStatus exitStatus) {
++                    const QString output = QString::fromUtf8(generator_.readAllStandardOutput()).trimmed();
++                    const QString diagnostics = QString::fromUtf8(generator_.readAllStandardError()).trimmed();
++                    if (timedOut_)
++                        generationDone(false, tr("GTK generator timed out."));
++                    else if (exitStatus != QProcess::NormalExit || code != 0)
++                        generationDone(false, diagnostics.isEmpty() ? generator_.errorString() : diagnostics);
++                    else
++                        generationDone(true, diagnostics, output);
++                });
++        connect(&generator_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
++            if (error == QProcess::FailedToStart)
++                generationDone(false, generator_.errorString());
++        });
++        timeout_.setSingleShot(true);
++        connect(&timeout_, &QTimer::timeout, this, [this] {
++            timedOut_ = true;
++            generator_.kill();
++        });
+         const QSize available = QGuiApplication::primaryScreen()->availableGeometry().size();
+         resize(QSize(1100, 800).boundedTo(available - QSize(40, 60)));
+     }
+@@ -48,6 +76,8 @@ public:
+ public slots:
+     void reject() override
+     {
++        if (generating_)
++            return;
+         if (dirty_ && QMessageBox::question(this, tr("Unsaved changes"),
+                 tr("Discard changes not yet applied?"),
+                 QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel)
+@@ -60,6 +90,8 @@ private slots:
+     void markChanged(bool changed) { dirty_ = changed; }
+     void apply()
+     {
++        if (generating_)
++            return;
+         bool saved = false;
+         if (!QMetaObject::invokeMethod(editor_, "saveStandalone", Qt::DirectConnection,
+                                       Q_RETURN_ARG(bool, saved)) || !saved) {
+@@ -67,11 +99,60 @@ private slots:
+             return;
+         }
+         dirty_ = false;
++        generateGtkThemes();
+     }
+ 
+ private:
++    void generateGtkThemes()
++    {
++        const QString python = QStandardPaths::findExecutable(QStringLiteral("python3"));
++        const QString script = QDir(QCoreApplication::applicationDirPath())
++            .filePath(QStringLiteral("generate-theme.py"));
++        if (python.isEmpty() || !QFileInfo(script).isReadable()) {
++            generationDone(false, tr("Python 3 or the bundled GTK theme generator is missing."));
++            return;
++        }
++        generating_ = true;
++        timedOut_ = false;
++        editor_->setEnabled(false);
++        buttons_->setEnabled(false);
++        gtkStatus_->setText(tr("GTK3/GTK4: generating test themes..."));
++        gtkStatus_->setToolTip(QString());
++        // Both versions use the just-saved stylerc, not the live system profile.
++        // The generator reads the TDE palette from the normal user location.
++        timeout_.start(10000);
++        generator_.start(python, {script, QStringLiteral("--style"), path_,
++                                  QStringLiteral("--theme-root"), themeRoot_});
++    }
++
++    void generationDone(bool ok, const QString &diagnostics, const QString &output = QString())
++    {
++        timeout_.stop();
++        generating_ = false;
++        editor_->setEnabled(true);
++        buttons_->setEnabled(true);
++        gtkStatus_->setToolTip(output + (diagnostics.isEmpty() ? QString() : QStringLiteral("\n") + diagnostics));
++        if (ok) {
++            gtkStatus_->setText(diagnostics.isEmpty()
++                ? tr("GTK3/GTK4: test themes updated in %1").arg(themeRoot_)
++                : tr("GTK3/GTK4: test themes updated with warnings (hover for details)."));
++        } else {
++            gtkStatus_->setText(tr("QtCurve saved; GTK generation failed. Apply to retry."));
++            QMessageBox::warning(this, tr("GTK theme generation"),
++                tr("The QtCurve test profile was saved, but GTK generation did not finish.\n%1")
++                    .arg(diagnostics));
++        }
++    }
++
+     QWidget *editor_;
+     QString path_;
++    QString themeRoot_;
++    QLabel *gtkStatus_ = nullptr;
++    QDialogButtonBox *buttons_ = nullptr;
++    QProcess generator_;
++    QTimer timeout_;
++    bool generating_ = false;
++    bool timedOut_ = false;
+     bool dirty_ = false;
+ };
+ 
+@@ -128,7 +209,8 @@ int main(int argc, char **argv)
+             QObject::tr("Cannot initialize the configurator. Check the session D-Bus and close other QtCurve editors."));
+         return 1;
+     }
+-    ConfigDialog dialog(editor.release(), config);
++    const QString themeRoot = QDir(dataDir).filePath(QStringLiteral("themes/QtCurve-Unified"));
++    ConfigDialog dialog(editor.release(), config, themeRoot);
+     dialog.exec();
+     return 0;
+ }

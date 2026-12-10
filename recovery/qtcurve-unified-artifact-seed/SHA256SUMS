@@ -1,0 +1,8 @@
+# SHA256SUMS intentionally excludes itself.
+326051c7c251d19fe103377b86aaf5d686edf05ee61d45b6f3d85aaf60ee3b93  ./README.md
+392467d4d88db0c27b6a19a930d80ec57c842e0e7bfb1c7ec2827fa6b4375d82  ./patches/01-gtk4-generator-v1.patch
+307ab05d54c80a1308f256b94c8106f55d7d319b90ba6b10981e595f2230dcee  ./patches/02-gtk-configurator-integration-v1.patch
+e6357aff1d0f82ad4e15e60b1ee88be78768965aa539e5f276a08abeab083c77  ./patches/03-live-configurator-v1.patch
+e440bdf07ee8be30c16783ad1959d03e3b5cbb0fd38e8ed729197c4d4ee55b94  ./patches/04-gtk-theme-settings-v1.patch
+40fcedbc2416ded963c478dcaaf1f3dd8e3e6ab8f7d4021378cd807ce91b9216  ./scripts/05-configurator-ui-nocsd-v2.sh
+02cf37854a98cf2fa17070d27dc6ecd67732728ca884d0a18bc1464a31219e67  ./scripts/06-build-deb13-v5.sh

@@ -1,0 +1,1032 @@
+diff --git a/gtk2/style/qt_settings.cpp b/gtk2/style/qt_settings.cpp
+index 5fa1e7d..79f0ac0 100644
+--- a/gtk2/style/qt_settings.cpp
++++ b/gtk2/style/qt_settings.cpp
+@@ -1261,18 +1261,18 @@ qtSettingsInit()
+             // Previously non-first reads could use uninitialized effects.
+             ColorEffect effects[2] = {};
+             const int flags = RD_ICONS|RD_SMALL_ICON_SIZE|RD_TOOLBAR_STYLE|
+-                RD_MENU_FONT|RD_TB_FONT|RD_TOOLBAR_ICON_SIZE|RD_BUTTON_ICONS|
+-                RD_LIST_SHADE|RD_KDE4_PAL|RD_FONT|RD_CONTRAST|RD_STYLE|
++                RD_TOOLBAR_ICON_SIZE|RD_BUTTON_ICONS|
++                RD_LIST_SHADE|RD_KDE4_PAL|RD_CONTRAST|RD_STYLE|
+                 RD_DRAG_DIST|RD_DRAG_TIME;
+             for(f=0; 0!=files[f]; ++f)
+                 readKdeGlobals(files[f], flags, 0==f, effects);
+ 
+             const std::string tdeGlobals = getTdeGlobals();
+             if (!tdeGlobals.empty()) {
+-                // Override palette and fonts, but keep the existing KDE icon
+-                // mapping, which needs separate Trinity path support.
+-                readKdeGlobals(tdeGlobals.c_str(), RD_KDE4_PAL|RD_FONT|
+-                               RD_MENU_FONT|RD_TB_FONT|RD_CONTRAST|RD_LIST_SHADE,
++                // Override the palette only. Font selection belongs to GTK2
++                // itself, not KDE/TDE, and must not be forced by the engine.
++                readKdeGlobals(tdeGlobals.c_str(), RD_KDE4_PAL|
++                               RD_CONTRAST|RD_LIST_SHADE,
+                                false, effects, true);
+             }
+             }
+@@ -1558,9 +1558,6 @@ qtSettingsInit()
+ 
+             if((settings=gtk_settings_get_default()))
+             {
+-                if(qtSettings.fonts[FONT_GENERAL])
+-                    g_object_set(settings, "gtk-font-name", qtSettings.fonts[FONT_GENERAL], nullptr);
+-
+                 gtk_settings_set_long_property(settings, "gtk-toolbar-style", qtSettings.toolbarStyle, "KDE-Settings");
+                 if(qtSettings.debug) fprintf(stderr, DEBUG_PREFIX "gtk-toolbar-style %d\n", qtSettings.toolbarStyle);
+                 if (gtk_check_version(2, 4, 0) == nullptr) {
+@@ -1588,65 +1585,18 @@ qtSettingsInit()
+                 gtk_settings_set_long_property(settings, "gtk-menu-popup-delay", opts.menuDelay, "KDE-Settings");
+             }
+ 
+-            if(qtSettings.fonts[FONT_GENERAL])
+-            {
+-                static const char *constFormat="style \"" RC_SETTING "Fnt\" {font_name=\"%s\"} "
+-                                               "widget_class \"*\" style \"" RC_SETTING "Fnt\" ";
+-                tmpStr=(char *)realloc(tmpStr, strlen(constFormat)+strlen(qtSettings.fonts[FONT_GENERAL])+1);
+-
+-                sprintf(tmpStr, constFormat, qtSettings.fonts[FONT_GENERAL]);
+-                gtk_rc_parse_string(tmpStr);
+-            }
+-
+-            if(qtSettings.fonts[FONT_BOLD] && qtSettings.fonts[FONT_GENERAL] && strcmp(qtSettings.fonts[FONT_BOLD], qtSettings.fonts[FONT_GENERAL]))
+-            {
+-                static const char *constBoldPrefix="style \"" RC_SETTING "BFnt\"{font_name=\"";
+-                static const char *constBoldSuffix="\"} class \"GtkProgress\" style \"" RC_SETTING "BFnt\" "
+-                                                   "widget_class \"*GtkProgress*\" style \"" RC_SETTING "BFnt\" ";
+-
+-                if(opts.gbLabel&GB_LBL_BOLD)
+-                {
+-                    static const char *constStdPrefix="style \"" RC_SETTING "Fnt\"{font_name=\"";
+-                    static const char *constStdSuffix="\"} ";
+-                    static const char *constGrpBoxBoldSuffix="widget_class \"*Frame.GtkLabel\" style \"" RC_SETTING "BFnt\" "
+-                                                             "widget_class \"*Statusbar.*Frame.GtkLabel\" style \"" RC_SETTING "Fnt\"";
+-                    tmpStr=(char *)realloc(tmpStr, strlen(constStdPrefix)+strlen(qtSettings.fonts[FONT_GENERAL])+strlen(constStdSuffix)+
+-                                                   strlen(constBoldPrefix)+strlen(qtSettings.fonts[FONT_BOLD])+
+-                                                   (opts.boldProgress ? strlen(constBoldSuffix) : strlen(constStdSuffix))+
+-                                                   strlen(constGrpBoxBoldSuffix)+1);
+-
+-                    sprintf(tmpStr, "%s%s%s%s%s%s%s",
+-                                    constStdPrefix, qtSettings.fonts[FONT_GENERAL], constStdSuffix,
+-                                    constBoldPrefix, qtSettings.fonts[FONT_BOLD], opts.boldProgress ? constBoldSuffix : constStdSuffix,
+-                                    constGrpBoxBoldSuffix);
+-                }
+-                else if(opts.boldProgress)
+-                {
+-                    tmpStr=(char *)realloc(tmpStr, strlen(constBoldPrefix)+strlen(qtSettings.fonts[FONT_BOLD])+strlen(constBoldSuffix)+1);
+-                    sprintf(tmpStr, "%s%s%s", constBoldPrefix, qtSettings.fonts[FONT_BOLD], constBoldSuffix);
+-                }
+-
+-                gtk_rc_parse_string(tmpStr);
+-            }
+-
+-            if(qtSettings.fonts[FONT_MENU] && qtSettings.fonts[FONT_GENERAL] && strcmp(qtSettings.fonts[FONT_MENU], qtSettings.fonts[FONT_GENERAL]))
+-            {
+-                static const char *constFormat="style \"" RC_SETTING "MFnt\" {font_name=\"%s\"} "
+-                                               "widget_class \"*.*MenuItem.*\" style \"" RC_SETTING "MFnt\" ";
+-                tmpStr=(char *)realloc(tmpStr, strlen(constFormat)+strlen(qtSettings.fonts[FONT_MENU])+1);
+-
+-                sprintf(tmpStr, constFormat, qtSettings.fonts[FONT_MENU]);
+-                gtk_rc_parse_string(tmpStr);
+-            }
+-
+-            if(qtSettings.fonts[FONT_TOOLBAR] && qtSettings.fonts[FONT_GENERAL] && strcmp(qtSettings.fonts[FONT_TOOLBAR], qtSettings.fonts[FONT_GENERAL]))
+-            {
+-                static const char *constFormat="style \"" RC_SETTING "TbFnt\" {font_name=\"%s\"} "
+-                                               "widget_class \"*.*Toolbar.*\" style \"" RC_SETTING "TbFnt\" ";
+-                tmpStr=(char *)realloc(tmpStr, strlen(constFormat)+strlen(qtSettings.fonts[FONT_TOOLBAR])+1);
+-
+-                sprintf(tmpStr, constFormat, qtSettings.fonts[FONT_TOOLBAR]);
+-                gtk_rc_parse_string(tmpStr);
++            // Preserve the bold-progress/group-label options without imposing
++            // a family or size. GTK merges these partial Pango descriptions
++            // with the active GtkSettings font.
++            if (opts.boldProgress || (opts.gbLabel & GB_LBL_BOLD)) {
++                gtk_rc_parse_string("style \"" RC_SETTING "BFnt\" { font_name=\"Bold\" }");
++                if (opts.boldProgress)
++                    gtk_rc_parse_string("class \"GtkProgress\" style \"" RC_SETTING "BFnt\" "
++                                        "widget_class \"*GtkProgress*\" style \"" RC_SETTING "BFnt\"");
++                if (opts.gbLabel & GB_LBL_BOLD)
++                    gtk_rc_parse_string("style \"" RC_SETTING "NFnt\" { font_name=\"Normal\" } "
++                                        "widget_class \"*Frame.GtkLabel\" style \"" RC_SETTING "BFnt\" "
++                                        "widget_class \"*Statusbar.*Frame.GtkLabel\" style \"" RC_SETTING "NFnt\"");
+             }
+ 
+             if((opts.thin&THIN_MENU_ITEMS))
+diff --git a/gtk3/generate-theme.py b/gtk3/generate-theme.py
+index 2ebfd78..a1abcf5 100644
+--- a/gtk3/generate-theme.py
++++ b/gtk3/generate-theme.py
+@@ -2,11 +2,12 @@
+ # SPDX-License-Identifier: LGPL-2.1-or-later
+ """Generate a GTK 3.24 or GTK 4 theme from Trinity's palette and QtCurve style settings.
+ 
+-Only writes explicitly requested CSS files. No theme selection or desktop
+-configuration changes. Rendering is a CSS approximation, not the Qt engine.
++The default mode only writes explicitly requested CSS files. The gtk-settings
++subcommand edits native GTK settings; neither mode changes desktop settings. Rendering is a CSS approximation, not the Qt engine.
+ """
+ import argparse
+ import colorsys
++import json
+ import math
+ import os
+ from pathlib import Path
+@@ -96,32 +97,6 @@ def shade(c, factor, mode="hsl"):
+     return tuple(round(clamp(x) * 255) for x in result)
+ 
+ 
+-def css_string(value):
+-    if any(ord(x) < 32 or ord(x) == 127 for x in value):
+-        raise ValueError("Control character in font family")
+-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+-
+-
+-def font_css(value):
+-    # TQt QFont serialization: family, pointSize, pixelSize, hint, weight,
+-    # italic, underline, strikeout, fixedPitch, rawMode. Split from the end.
+-    fields = value.rsplit(",", 9)
+-    if len(fields) != 10 or not fields[0]:
+-        raise ValueError(f"Unsupported TDE font specification: {value!r}")
+-    family, pts, pixels, _, weight, italic, *_ = fields
+-    pts, pixels, weight = float(pts), int(pixels), int(weight)
+-    if math.isfinite(pts) and 0 < pts <= 200:
+-        size = f"{pts:g}pt"
+-    elif 0 < pixels <= 267:
+-        size = f"{pixels}px"
+-    else:
+-        raise ValueError(f"Invalid font size: {value!r}")
+-    # Qt 3 weight scale, normal=50, demi=63, bold=75.
+-    css_weight = 700 if weight >= 75 else 600 if weight >= 63 else 400 if weight >= 50 else 300
+-    return (f"font-family: {css_string(family)}; font-size: {size}; "
+-            f"font-weight: {css_weight}; font-style: {'italic' if italic == '1' else 'normal'};")
+-
+-
+ class Theme:
+     def __init__(self, general, style):
+         self.style = style
+@@ -133,11 +108,6 @@ class Theme:
+         p = self.p
+         p["link"] = rgb(general.get("linkColor", hexcolor(p["selected"])))
+         p["visited"] = rgb(general.get("visitedLinkColor", hexcolor(p["link"])))
+-        if "font" not in general:
+-            raise ValueError("Missing TDE [General] font")
+-        self.font = font_css(general["font"])
+-        self.menu_font = font_css(general.get("menuFont", general["font"]))
+-        self.toolbar_font = font_css(general.get("toolBarFont", general["font"]))
+         self.mode = style.get("shading", "hsl").lower()
+         if self.mode not in ("hsl", "hsv", "simple"):
+             self.warnings.add(f"Shading {self.mode!r} approximated using HSL")
+@@ -284,7 +254,7 @@ class Theme:
+         suffix = "-dark" if dark else ""
+         resource = (f"Adwaita/gtk-contained{suffix}.css" if gtk_version == 3
+                     else f"Default/gtk{suffix}.css")
+-        lines = ["/* Generated by QtCurve Unified; edit source settings, not this file. */",
++        lines = ["/* Generated by QtCurve Unified; native GTK font settings; edit source settings, not this file. */",
+                  f'@import url("resource:///org/gtk/libgtk/theme/{resource}");', ""]
+         for role, color in p.items():
+             lines.append(f"@define-color qtc_{role} {hexcolor(color)};")
+@@ -309,11 +279,9 @@ class Theme:
+             # QtCurve GT_HORIZ runs across horizontal lines (top to bottom).
+             return "to right" if self.style.get(key) == "vert" else "to bottom"
+         button_pad = "3px 8px" if self.thin & 1 else "5px 10px"
+-        rule("*", self.font.split(" font-weight:", 1)[0], "text-shadow: none;")
+-        rule("window, .background, dialog", self.font)
++        rule("*", "text-shadow: none;")
+         rule("window, .background, dialog", surf("bgndAppearance", "window", grad_dir("bgndGrad")), "color: @qtc_text;")
+         rule("headerbar, titlebar, actionbar, statusbar, toolbar", surf("toolbarAppearance", "window"), "color: @qtc_text;", "box-shadow: none; text-shadow: none;")
+-        rule("toolbar", self.toolbar_font)
+         rule("label:disabled", "color: @qtc_disabled_text;")
+         rule("link, label link, button.link", "color: @qtc_link;")
+         rule("link:visited, label link:visited", "color: @qtc_visited;")
+@@ -333,9 +301,9 @@ class Theme:
+         rule("treeview.view:selected, treeview.view row:selected, treeview.view row:selected:nth-child(odd), treeview.view row:selected:nth-child(even), iconview.view:selected, list row:selected, listbox row:selected, list row:selected:nth-child(odd), list row:selected:nth-child(even), listbox row:selected:nth-child(odd), listbox row:selected:nth-child(even), row:selected, row:selected:backdrop, .view:selected, .view:selected:backdrop", surf("selectionAppearance", "selected"), "color: @qtc_selected_text;")
+         rule("row:selected label, .view:selected label", "color: @qtc_selected_text;")
+         rule("treeview header button", surf("lvAppearance", "button"), "color: @qtc_button_text;", border("0px"))
+-        rule("menubar", surf("menubarAppearance", "window"), "color: @qtc_text;", self.menu_font)
+-        rule("menu, .menu, context-menu, popover", surf("menuBgndAppearance", "menu", grad_dir("menuBgndGrad")), "color: @qtc_text;", border(self.radius_for(0x400), self.boolean("popupBorder", True)), self.menu_font)
+-        rule("menuitem", "color: @qtc_text; background-color: transparent; background-image: none;", self.menu_font, f"padding: {'2px' if self.thin & 2 else '4px'} 8px;")
++        rule("menubar", surf("menubarAppearance", "window"), "color: @qtc_text;")
++        rule("menu, .menu, context-menu, popover", surf("menuBgndAppearance", "menu", grad_dir("menuBgndGrad")), "color: @qtc_text;", border(self.radius_for(0x400), self.boolean("popupBorder", True)))
++        rule("menuitem", "color: @qtc_text; background-color: transparent; background-image: none;", f"padding: {'2px' if self.thin & 2 else '4px'} 8px;")
+         rule("menuitem:hover, menuitem:selected", surf("menuitemAppearance", "selected"), "color: @qtc_selected_text;")
+         rule("menuitem:hover label, menuitem:selected label", "color: @qtc_selected_text;")
+         rule("menuitem:disabled, menuitem:disabled label", "color: @qtc_disabled_text;")
+@@ -572,7 +540,7 @@ class Theme:
+                  solid("disabled_selected", "disabled_selected_text"))
+             rule(", ".join(r + state + " label" for r in sidebar_rows
+                            for state in (":disabled", ":selected:disabled")), "color: inherit;")
+-            rule("popover > contents", surf("menuBgndAppearance", "menu", grad_dir("menuBgndGrad")), "color: @qtc_text;", border(self.radius_for(0x400), self.boolean("popupBorder", True)), self.menu_font)
++            rule("popover > contents", surf("menuBgndAppearance", "menu", grad_dir("menuBgndGrad")), "color: @qtc_text;", border(self.radius_for(0x400), self.boolean("popupBorder", True)))
+             # GTK4 menu popups use the application background, not the
+             # shaded menu palette or a menu background gradient. Keep
+             # the outer popover transparent and paint its contents/arrow.
+@@ -581,9 +549,9 @@ class Theme:
+             # over a selector containing only the .menu class.
+             rule("popover.menu > contents, popover.menu > arrow, "
+                  "popover.menu.background > contents, popover.menu.background > arrow",
+-                 solid("window", "text"), border(self.radius_for(0x400), self.boolean("popupBorder", True)), self.menu_font)
++                 solid("window", "text"), border(self.radius_for(0x400), self.boolean("popupBorder", True)))
+             rule("popover.menu", "background-color: transparent; background-image: none; border: none; box-shadow: none;")
+-            rule("popover.menu button.model", "background-color: transparent; background-image: none; color: @qtc_text; border: 1px solid transparent;", self.menu_font, f"padding: {'2px' if self.thin & 2 else '4px'} 8px;")
++            rule("popover.menu button.model", "background-color: transparent; background-image: none; color: @qtc_text; border: 1px solid transparent;", f"padding: {'2px' if self.thin & 2 else '4px'} 8px;")
+             rule("popover.menu button.model:hover, popover.menu button.model:focus, popover.menu button.model:checked", surf("menuitemAppearance", "selected"), "color: @qtc_selected_text; border-color: @qtc_selected;")
+             rule("popover.menu button.model:hover label, popover.menu button.model:focus label, popover.menu button.model:checked label", "color: @qtc_selected_text;")
+             rule("popover.menu button.model:disabled, popover.menu button.model:disabled label", "color: @qtc_disabled_text;")
+@@ -713,7 +681,255 @@ def atomic_write(path, text):
+             temp.unlink(missing_ok=True)
+ 
+ 
++# GTK settings are toolkit settings, not desktop settings. This subcommand is
++# used by the standalone Qt6 configurator; keep it in the installed generator
++# so no additional Python modules or desktop services are required.
++GTK_KEYS = {"theme": "gtk-theme-name", "font": "gtk-font-name"}
++
++
++def gtk_config_files(config_root, gtk2_file):
++    return {2: gtk2_file, 3: config_root / "gtk-3.0/settings.ini",
++            4: config_root / "gtk-4.0/settings.ini"}
++
++
++def gtk_string_decode(value, version):
++    if version == 2:
++        match = re.fullmatch(r'"((?:[^"\\]|\\.)*)"\s*;?\s*(?:#.*)?', value)
++        if not match:
++            raise ValueError(f"Unsupported GTK2 setting syntax: {value!r}")
++        value = match[1]
++        escapes = {'\\': '\\', '"': '"', 'n': '\n', 't': '\t', 'r': '\r'}
++    else:
++        escapes = {'\\': '\\', 's': ' ', 'n': '\n', 't': '\t', 'r': '\r'}
++    def unescape(match):
++        if match[1] not in escapes:
++            raise ValueError(f"Unsupported escape in GTK setting: {match[0]!r}")
++        return escapes[match[1]]
++    return re.sub(r'\\(.)', unescape, value)
++
++
++def gtk_string_encode(value, version):
++    if not isinstance(value, str) or any(ord(c) < 32 or ord(c) == 127 for c in value):
++        raise ValueError("GTK theme and font names must be single-line text")
++    value = value.replace('\\', '\\\\')
++    if version == 2:
++        return '"' + value.replace('"', '\\"') + '"'
++    # GKeyFile ignores leading spaces; encode those explicitly.
++    return '\\s' * (len(value) - len(value.lstrip(' '))) + value.lstrip(' ')
++
++
++def gtk_document(data, version):
++    """Find direct GTK settings without interpreting includes or desktop APIs.
++
++    Return line indices and decoded values. Preserve all unrelated bytes when
++    editing; reject ambiguous syntax instead of rewriting unknown directives.
++    """
++    text = data.decode('utf-8-sig')
++    lines = text.splitlines(keepends=True)
++    indices = {name: [] for name in GTK_KEYS}
++    values = {name: '' for name in GTK_KEYS}
++    in_settings = version == 2
++    group_end = None
++    has_settings = version == 2
++    # GTK2 allows block comments. Do not mistake commented-out assignments for
++    # live settings. Match only whole, simple assignment lines.
++    block_comment = False
++    for i, line in enumerate(lines):
++        stripped = line.strip()
++        if version == 2:
++            if block_comment:
++                if '*/' in stripped:
++                    block_comment = False
++                    if stripped.split('*/', 1)[1].strip():
++                        raise ValueError('GTK2: unsupported text after multiline comment')
++                continue
++            if stripped.startswith('/*'):
++                block_comment = '*/' not in stripped
++                continue
++        else:
++            group = re.fullmatch(r'\[([^]]+)\]', stripped)
++            if group:
++                if in_settings:
++                    group_end = i
++                in_settings = group[1] == 'Settings'
++                if in_settings:
++                    if has_settings:
++                        raise ValueError('Duplicate GTK [Settings] group')
++                    has_settings = True
++                    group_end = len(lines)
++                continue
++        if not in_settings:
++            continue
++        for name, key in GTK_KEYS.items():
++            match = re.match(r'^\s*' + re.escape(key) + r'\s*=\s*(.*?)\s*$', line)
++            if match:
++                values[name] = gtk_string_decode(match[1], version)
++                indices[name].append(i)
++    if block_comment:
++        raise ValueError('Unterminated GTK2 block comment')
++    return lines, indices, values, has_settings, group_end
++
++
++def gtk_update_document(data, version, changes):
++    lines, indices, _, has_settings, group_end = gtk_document(data, version)
++    if not changes:
++        return data
++    nl = '\r\n' if b'\r\n' in data else '\n'
++    edits = {}
++    additions = []
++    for name, value in changes.items():
++        key = GTK_KEYS[name]
++        assignment = f'{key}={gtk_string_encode(value, version)}{nl}' if value else ''
++        # For GTK2, append the explicit choice after existing include lines.
++        # An unset choice removes only direct assignments (includes still apply).
++        for i in indices[name]:
++            edits[i] = ''
++        if assignment:
++            if version == 2 or not indices[name]:
++                additions.append(assignment)
++            else:
++                edits[indices[name][-1]] = assignment
++    if additions:
++        if version == 2:
++            insert_at = len(lines)
++        elif has_settings:
++            insert_at = group_end
++        else:
++            insert_at = len(lines)
++            additions.insert(0, f'[Settings]{nl}')
++        if insert_at and lines[insert_at - 1] and not lines[insert_at - 1].endswith(('\n', '\r')):
++            lines[insert_at - 1] += nl
++        # New assignments must be before the next INI group, not in it.
++        lines[insert_at:insert_at] = additions
++        edits = {i + (len(additions) if i >= insert_at else 0): value for i, value in edits.items()}
++    result = ''.join(edits.get(i, line) for i, line in enumerate(lines)).encode('utf-8')
++    return (b'\xef\xbb\xbf' if data.startswith(b'\xef\xbb\xbf') else b'') + result
++
++
++def gtk_theme_names(version, theme_root):
++    data = os.environ.get('XDG_DATA_HOME', '')
++    data = Path(data) if os.path.isabs(data) else Path.home() / '.local/share'
++    dirs = os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share'
++    roots = [Path.home() / '.themes']
++    if version != 2:
++        roots += [data / 'themes', theme_root.parent]
++        roots += [Path(p) / 'themes' for p in dirs.split(':') if os.path.isabs(p)]
++    # GTK2 uses ~/.themes and its compiled data prefix (not XDG_DATA_HOME).
++    roots += [Path('/usr/share/themes')]
++    prefix = os.environ.get('GTK_DATA_PREFIX')
++    if prefix and os.path.isabs(prefix):
++        roots.append(Path(prefix) / 'share/themes')
++    # GTK2 has its own theme search path. Do not offer directories containing
++    # only icon themes, key themes, or styles for another GTK major version.
++    # Debian 13 / Excalibur: GTK3.24 and GTK4.18 support versioned theme
++    # directories with fallback to older minor versions.
++    relatives = (['gtk-2.0/gtkrc'] if version == 2 else
++                 [f'gtk-{version}.{minor}/gtk.css' for minor in range(0, 25 if version == 3 else 19)])
++    names = set()
++    if version == 3:
++        names.update(('Adwaita', 'HighContrast'))
++    elif version == 4:
++        names.update(('Adwaita', 'Default'))
++    for root in roots:
++        if root.is_dir():
++            for item in root.iterdir():
++                if any((item / relative).is_file() for relative in relatives):
++                    names.add(item.name)
++    if version in (3, 4):
++        # The configurator can generate this theme on Apply if not yet present.
++        names.add(theme_root.name)
++    return sorted(names, key=lambda x: (x.casefold(), x))
++
++
++def gtk_read_settings(paths, theme_root):
++    result = {}
++    for version, path in paths.items():
++        record = {'file': str(path), 'themes': gtk_theme_names(version, theme_root)}
++        try:
++            data = path.read_bytes() if path.exists() else b''
++            _, _, values, _, _ = gtk_document(data, version)
++            record.update(values)
++            if path.is_symlink():
++                record['error'] = 'Settings file is a symbolic link; edit its target using your existing configuration mechanism.'
++        except (OSError, ValueError) as error:
++            record['error'] = str(error)
++        result[str(version)] = record
++    return result
++
++
++def gtk_apply_settings(paths, request):
++    prepared = []
++    for major, changes in request.items():
++        version = int(major)
++        path = paths[version]
++        if not isinstance(changes, dict) or set(changes) - set(GTK_KEYS):
++            raise ValueError('Invalid GTK settings request')
++        if path.is_symlink():
++            raise ValueError(f'Refusing to replace symbolic link: {path}')
++        data = path.read_bytes() if path.exists() else b''
++        _, _, values, _, _ = gtk_document(data, version)
++        updates = {}
++        for name, change in changes.items():
++            if not isinstance(change, dict) or set(change) != {'old', 'new'}:
++                raise ValueError('Invalid GTK settings change')
++            if values[name] != change['old']:
++                raise ValueError(f'{path}: {GTK_KEYS[name]} changed outside the configurator; reopen it before applying')
++            if change['new'] != values[name]:
++                gtk_string_encode(change['new'], version)
++                updates[name] = change['new']
++        updated = gtk_update_document(data, version, updates)
++        if updated != data:
++            mode = (path.stat().st_mode & 0o777) if path.exists() else 0o644
++            prepared.append((path, data, updated, mode))
++    # Validate all requests before writing any file; write each file atomically.
++    staged = []
++    try:
++        for path, old, updated, mode in prepared:
++            path.parent.mkdir(parents=True, exist_ok=True)
++            with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.qtcurve-settings-', delete=False) as out:
++                temp = Path(out.name)
++                staged.append((path, old, temp))
++                out.write(updated)
++                out.flush()
++                os.fchmod(out.fileno(), mode)
++        for path, old, temp in staged:
++            if path.is_symlink() or (path.read_bytes() if path.exists() else b'') != old:
++                raise ValueError(f'{path} changed while preparing updates; retry')
++        written = []
++        for path, old, temp in staged:
++            try:
++                os.replace(temp, path)
++                written.append(str(path))
++            except OSError as error:
++                raise OSError(f'{error}; already updated: {", ".join(written) or "none"}') from error
++    finally:
++        for _, _, temp in staged:
++            temp.unlink(missing_ok=True)
++
++
++def gtk_settings_main(argv):
++    parser = argparse.ArgumentParser(description='Read or update native GTK settings (no desktop integration)')
++    parser.add_argument('action', choices=('read', 'apply'))
++    parser.add_argument('--config-root', type=Path, required=True)
++    parser.add_argument('--gtk2-file', type=Path, required=True)
++    parser.add_argument('--theme-root', type=Path, required=True)
++    args = parser.parse_args(argv)
++    try:
++        paths = gtk_config_files(args.config_root, args.gtk2_file)
++        if args.action == 'apply':
++            request = json.load(sys.stdin)
++            if not isinstance(request, dict) or set(request) - {'2', '3', '4'}:
++                raise ValueError('Invalid GTK settings request')
++            gtk_apply_settings(paths, request)
++        print(json.dumps(gtk_read_settings(paths, args.theme_root), ensure_ascii=True))
++    except (OSError, ValueError, TypeError, KeyError) as error:
++        parser.exit(1, f'Error: {error}\n')
++
++
+ def main():
++    if len(sys.argv) > 1 and sys.argv[1] == "gtk-settings":
++        gtk_settings_main(sys.argv[2:])
++        return
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--tde-globals", type=Path, default=tde_path(), help="TDE kdeglobals (default: current user's TDE configuration)")
+     parser.add_argument("--style", type=Path, help="QtCurve stylerc; otherwise use the standard search paths")
+diff --git a/gtk3/test_generate_theme.py b/gtk3/test_generate_theme.py
+index 3c6caba..9073d99 100644
+--- a/gtk3/test_generate_theme.py
++++ b/gtk3/test_generate_theme.py
+@@ -28,7 +28,8 @@ class ThemeTests(unittest.TestCase):
+         for name, value in mod.ROLES.items():
+             self.assertIn(f'@define-color qtc_{name} {mod.hexcolor(mod.rgb(PALETTE[value]))};', css)
+         self.assertIn('gtk-contained-dark.css', css)
+-        self.assertIn('font-size: 14pt;', css)
++        self.assertNotIn('font-family:', css)
++        self.assertNotIn('font-size: 14pt;', css)
+         self.assertIn('listbox row:selected:nth-child(odd)', css)
+ 
+     def test_light_palette(self):
+@@ -141,7 +142,8 @@ class ThemeTests(unittest.TestCase):
+             self.assertNotIn('Adwaita/gtk-contained', css)
+             for name in mod.ROLES:
+                 self.assertIn(f'@define-color qtc_{name}', css)
+-            self.assertIn('font-size: 14pt;', css)
++            self.assertNotIn('font-family:', css)
++            self.assertNotIn('font-size: 14pt;', css)
+             self.assertIn('columnview listview > row:selected:nth-child(odd)', css)
+             self.assertIn('popover.menu button.model:hover', css)
+ 
+@@ -438,5 +440,146 @@ class ThemeTests(unittest.TestCase):
+             self.assertNotEqual(subprocess.run(cmd[:-1]+[str(style)], capture_output=True).returncode, 0)
+             self.assertEqual(style.read_bytes(), before[1])
+ 
++
++class GtkSettingsTests(unittest.TestCase):
++    def test_native_fonts_not_forced_by_theme(self):
++        palette = dict(PALETTE)
++        del palette['font']
++        for version in (3, 4):
++            css = mod.Theme(palette, {'appearance': 'dullglass'}).render(version)
++            self.assertIn('native GTK font settings', css)
++            self.assertNotIn('font-family:', css)
++            self.assertNotIn('font-style:', css)
++            self.assertNotIn('font-size: 14pt;', css)
++            self.assertIn('linear-gradient', css)
++
++    def test_gtk2_preserves_unrelated_settings_and_includes(self):
++        before = (b'# GTK2 settings\ninclude "/some/other/gtkrc"\n'
++                  b'gtk-icon-theme-name="Oxygen"\n'
++                  b'/*\ngtk-font-name="Commented 10"\n*/\n'
++                  b'gtk-theme-name="Old"\n'
++                  b'gtk-font-name="Sans 10"\n'
++                  b'include "/some/last/gtkrc"\n')
++        after = mod.gtk_update_document(before, 2, {'theme': 'QtCurve', 'font': 'DejaVu Sans 14'})
++        self.assertIn(b'gtk-icon-theme-name="Oxygen"\n', after)
++        self.assertIn(b'/*\ngtk-font-name="Commented 10"\n*/', after)
++        self.assertTrue(after.endswith(b'gtk-theme-name="QtCurve"\ngtk-font-name="DejaVu Sans 14"\n'))
++        self.assertEqual(mod.gtk_document(after, 2)[2], {'theme': 'QtCurve', 'font': 'DejaVu Sans 14'})
++        reset = mod.gtk_update_document(after, 2, {'font': ''})
++        self.assertEqual(mod.gtk_document(reset, 2)[2], {'theme': 'QtCurve', 'font': ''})
++        self.assertIn(b'include "/some/last/gtkrc"', reset)
++
++    def test_ini_preserves_other_groups_crlf_and_bom(self):
++        before = (b'\xef\xbb\xbf# comment\r\n[Settings]\r\n'
++                  b'gtk-icon-theme-name=Oxygen\r\n'
++                  b'gtk-theme-name=Old\r\n[Other]\r\ngtk-font-name=Unrelated 99\r\n')
++        for version in (3, 4):
++            after = mod.gtk_update_document(before, version, {'theme': 'New', 'font': 'Noto Sans 13'})
++            self.assertEqual(after, before.replace(b'gtk-theme-name=Old\r\n', b'gtk-theme-name=New\r\ngtk-font-name=Noto Sans 13\r\n'))
++            self.assertEqual(mod.gtk_document(after, version)[2], {'theme': 'New', 'font': 'Noto Sans 13'})
++            reset = mod.gtk_update_document(after, version, {'font': ''})
++            self.assertIn(b'[Other]\r\ngtk-font-name=Unrelated 99\r\n', reset)
++            self.assertEqual(mod.gtk_document(reset, version)[2]['font'], '')
++
++    def test_new_ini_group_and_escaping(self):
++        for version in (2, 3, 4):
++            value = 'A "quoted" \\ Font 12'
++            data = mod.gtk_update_document(b'', version, {'font': value})
++            self.assertEqual(mod.gtk_document(data, version)[2]['font'], value)
++            self.assertEqual(mod.gtk_update_document(data, version, {}), data)
++            with self.assertRaises(ValueError):
++                mod.gtk_update_document(data, version, {'font': 'Bad\nfont'})
++        data = mod.gtk_update_document(b'[Other]\nkey=value', 3, {'font': '  Sans 14'})
++        self.assertEqual(mod.gtk_document(data, 3)[2]['font'], '  Sans 14')
++        self.assertTrue(data.startswith(b'[Other]\nkey=value\n[Settings]\n'))
++
++    def test_native_theme_discovery_filters_toolkit(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            data = root / 'data'
++            theme_root = data / 'themes/QtCurve-Unified'
++            for path in (root / '.themes/Only2/gtk-2.0/gtkrc',
++                         data / 'themes/Only3/gtk-3.24/gtk.css',
++                         data / 'themes/Only4/gtk-4.18/gtk.css',
++                         data / 'themes/KeyOnly/gtk-3.0/gtk-keys.css',
++                         data / 'themes/Future/gtk-4.99/gtk.css'):
++                path.parent.mkdir(parents=True, exist_ok=True)
++                path.write_text('')
++            with patch.dict(os.environ, {'HOME': tmp, 'XDG_DATA_HOME': str(data),
++                                         'XDG_DATA_DIRS': str(root / 'system')}, clear=True):
++                two = mod.gtk_theme_names(2, theme_root)
++                three = mod.gtk_theme_names(3, theme_root)
++                four = mod.gtk_theme_names(4, theme_root)
++            self.assertIn('Only2', two)
++            self.assertIn('Only3', three)
++            self.assertIn('Only4', four)
++            self.assertNotIn('Only2', three + four)
++            self.assertNotIn('Only3', two + four)
++            self.assertNotIn('Only4', two + three)
++            self.assertNotIn('KeyOnly', three)
++            self.assertNotIn('Future', four)
++            self.assertIn('QtCurve-Unified', three)
++            self.assertIn('QtCurve-Unified', four)
++
++    def test_apply_independent_values_and_no_unrelated_writes(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            paths = mod.gtk_config_files(root / 'profile', root / 'profile/gtkrc-2.0')
++            desktop = root / '.trinity/share/config/kdeglobals'
++            desktop.parent.mkdir(parents=True)
++            desktop.write_text('untouched')
++            paths[3].parent.mkdir(parents=True)
++            paths[3].write_text('[Settings]\ngtk-icon-theme-name=Oxygen\n')
++            paths[3].chmod(0o600)
++            request = {'2': {'theme': {'old': '', 'new': 'Raleigh'}, 'font': {'old': '', 'new': 'Sans 11'}},
++                       '3': {'theme': {'old': '', 'new': 'QtCurve-Unified'}, 'font': {'old': '', 'new': 'DejaVu Sans 14'}},
++                       '4': {'theme': {'old': '', 'new': 'Adwaita'}, 'font': {'old': '', 'new': 'Noto Sans 16'}}}
++            mod.gtk_apply_settings(paths, request)
++            for v, name, font in ((2, 'Raleigh', 'Sans 11'), (3, 'QtCurve-Unified', 'DejaVu Sans 14'), (4, 'Adwaita', 'Noto Sans 16')):
++                self.assertEqual(mod.gtk_document(paths[v].read_bytes(), v)[2], {'theme': name, 'font': font})
++            self.assertIn('gtk-icon-theme-name=Oxygen', paths[3].read_text())
++            self.assertEqual(paths[3].stat().st_mode & 0o777, 0o600)
++            self.assertEqual(desktop.read_text(), 'untouched')
++            mtimes = [path.stat().st_mtime_ns for path in paths.values()]
++            mod.gtk_apply_settings(paths, {})
++            self.assertEqual(mtimes, [path.stat().st_mtime_ns for path in paths.values()])
++
++    def test_all_validation_before_writing(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            paths = mod.gtk_config_files(root, root / '.gtkrc-2.0')
++            paths[4].parent.mkdir()
++            paths[4].write_text('[Settings]\ngtk-font-name=Externally changed 13\n')
++            request = {'2': {'font': {'old': '', 'new': 'Sans 14'}},
++                       '4': {'font': {'old': '', 'new': 'Sans 16'}}}
++            with self.assertRaises(ValueError):
++                mod.gtk_apply_settings(paths, request)
++            self.assertFalse(paths[2].exists())
++            self.assertEqual(paths[4].read_text(), '[Settings]\ngtk-font-name=Externally changed 13\n')
++            paths[2].symlink_to(paths[4])
++            with self.assertRaises(ValueError):
++                mod.gtk_apply_settings(paths, {'2': request['2']})
++            self.assertTrue(paths[2].is_symlink())
++
++    def test_settings_cli_read_apply_profile(self):
++        import json
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            args = ['--config-root', str(root / 'profile'), '--gtk2-file', str(root / 'profile/gtkrc-2.0'),
++                    '--theme-root', str(root / 'profile/data/themes/QtCurve-Unified')]
++            env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=str(root / 'data'))
++            cmd = [sys.executable, str(SCRIPT), 'gtk-settings']
++            result = json.loads(subprocess.run(cmd + ['read'] + args, check=True, capture_output=True, env=env).stdout)
++            self.assertEqual(set(result), {'2', '3', '4'})
++            self.assertFalse((root / 'profile').exists())
++            request = {'3': {'theme': {'old': '', 'new': 'Adwaita'}, 'font': {'old': '', 'new': 'Sans 12'}}}
++            result = json.loads(subprocess.run(cmd + ['apply'] + args, input=json.dumps(request).encode(), check=True, capture_output=True, env=env).stdout)
++            self.assertEqual(result['3']['theme'], 'Adwaita')
++            self.assertEqual(result['3']['font'], 'Sans 12')
++            self.assertFalse((root / '.gtkrc-2.0').exists())
++            self.assertFalse((root / '.config').exists())
++            self.assertFalse((root / 'profile/gtk-4.0').exists())
++
++
+ if __name__ == '__main__':
+     unittest.main(verbosity=2)
+diff --git a/qt6/config/qtcurveconfig.cpp b/qt6/config/qtcurveconfig.cpp
+index 319aefa..c6ba41c 100644
+--- a/qt6/config/qtcurveconfig.cpp
++++ b/qt6/config/qtcurveconfig.cpp
+@@ -1749,6 +1749,11 @@ void QtCurveConfig::setupStack()
+     new CStackItem(stackList, i18n("Custom Shades"), i++);
+ 
+     if (qApp->property("qtcUnifiedStandalone").toBool()) {
++        auto *gtkPage = new QWidget(stack);
++        gtkPage->setObjectName(QStringLiteral("qtcurveUnifiedGtkPage"));
++        const int gtkPageIndex = stack->addWidget(gtkPage);
++        new CStackItem(stackList, i18n("GTK"), gtkPageIndex);
++
+         auto *tdePage = new QWidget(stack);
+         tdePage->setObjectName(QStringLiteral("qtcurveUnifiedTdePage"));
+         auto *tdeLayout = new QVBoxLayout(tdePage);
+diff --git a/qt6/config/standalone.cpp b/qt6/config/standalone.cpp
+index 0b06317..121e26f 100644
+--- a/qt6/config/standalone.cpp
++++ b/qt6/config/standalone.cpp
+@@ -1,6 +1,16 @@
+ // Standalone build-tree launcher for the upstream QtCurve configurator.
+ #include <QApplication>
+ #include <QCheckBox>
++#include <QComboBox>
++#include <QFontDatabase>
++#include <QFontDialog>
++#include <QGroupBox>
++#include <QHBoxLayout>
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QJsonObject>
++#include <QLineEdit>
++#include <QRegularExpression>
+ #include <QCoreApplication>
+ #include <QDialog>
+ #include <QDialogButtonBox>
+@@ -56,6 +66,7 @@ public:
+         }
+         layout->addWidget(editor_, 1);
+         setupNoCsd();
++        setupGtkSettings();
+         gtkStatus_ = new QLabel(tr("GTK3/GTK4: Apply to generate both themes."), this);
+         gtkStatus_->setWordWrap(true);
+         gtkStatus_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+@@ -110,7 +121,7 @@ public slots:
+     {
+         if (generating_)
+             return;
+-        if ((dirty_ || noCsdChanged()) && QMessageBox::question(this, tr("Unsaved changes"),
++        if ((dirty_ || noCsdChanged() || !gtkPendingSettings().isEmpty()) && QMessageBox::question(this, tr("Unsaved changes"),
+                 tr("Discard changes not yet applied?"),
+                 QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel)
+                 != QMessageBox::Discard)
+@@ -125,6 +136,14 @@ private slots:
+         if (generating_)
+             return;
+         backupPath_.clear();
++        deferGtkSave_ = gtkNeedsGeneration();
++        // Theme/font selection must work without the TDE palette generator
++        // when there are no QtCurve style changes or new themes to generate.
++        if (!gtkPendingSettings().isEmpty() && !dirty_ && !noCsdChanged() && !deferGtkSave_) {
++            if (saveGtkSettings())
++                gtkStatus_->setText(tr("GTK settings saved. Restart GTK applications."));
++            return;
++        }
+         if (live_ && !backupLiveFiles())
+             return;
+         bool saved = false;
+@@ -140,10 +159,271 @@ private slots:
+                 tr("The QtCurve settings were saved, but the GTK decoration setting could not be changed. "
+                    "Check the Advanced Settings tooltip and try again."));
+         }
++        if (!deferGtkSave_ && !saveGtkSettings())
++            return;
+         generateGtkThemes();
+     }
+ 
+ private:
++    struct GtkChoice {
++        QComboBox *theme = nullptr;
++        QLineEdit *font = nullptr;
++        QString oldTheme;
++        QString oldFont;
++    };
++
++    QStringList gtkSettingsArguments(const QString &action) const
++    {
++        const QString root = QDir::cleanPath(QFileInfo(path_).absoluteDir().absoluteFilePath(QStringLiteral("..")));
++        const QString gtk2File = QDir(live_ ? QDir::homePath() : root)
++            .filePath(live_ ? QStringLiteral(".gtkrc-2.0") : QStringLiteral("gtkrc-2.0"));
++        return {QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("generate-theme.py")),
++                QStringLiteral("gtk-settings"), action,
++                QStringLiteral("--config-root"), root,
++                QStringLiteral("--gtk2-file"), gtk2File,
++                QStringLiteral("--theme-root"), themeRoot_};
++    }
++
++    bool runGtkSettings(const QString &action, const QJsonObject &request,
++                        QJsonObject &result, QString &error) const
++    {
++        const QString python = QStandardPaths::findExecutable(QStringLiteral("python3"));
++        if (python.isEmpty()) {
++            error = tr("Python 3 is missing.");
++            return false;
++        }
++        QProcess process;
++        process.start(python, gtkSettingsArguments(action));
++        if (!process.waitForStarted(2000)) {
++            error = process.errorString();
++            return false;
++        }
++        if (action == QStringLiteral("apply"))
++            process.write(QJsonDocument(request).toJson(QJsonDocument::Compact));
++        process.closeWriteChannel();
++        if (!process.waitForFinished(5000)) {
++            process.kill();
++            process.waitForFinished();
++            error = tr("GTK settings operation timed out. Check the settings files before retrying.");
++            return false;
++        }
++        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
++            error = QString::fromUtf8(process.readAllStandardError()).trimmed();
++            if (error.isEmpty()) error = process.errorString();
++            return false;
++        }
++        QJsonParseError parseError;
++        const auto document = QJsonDocument::fromJson(process.readAllStandardOutput(), &parseError);
++        if (!document.isObject()) {
++            error = parseError.errorString();
++            return false;
++        }
++        result = document.object();
++        return true;
++    }
++
++    // GtkSettings expects a Pango font description, not QFont::toString().
++    // Leave existing descriptions untouched until the user actually chooses
++    // another font. The text field also accepts Pango descriptions directly.
++    static QFont fontForPicker(const QString &description)
++    {
++        QFont font = QApplication::font();
++        QString family = description.trimmed();
++        static const QRegularExpression sizePattern(QStringLiteral("\\s+(\\d+(?:\\.\\d+)?)(px)?$"));
++        const auto size = sizePattern.match(family);
++        if (size.hasMatch()) {
++            const double n = size.captured(1).toDouble();
++            if (n > 0 && n <= 512) {
++                if (size.captured(2).isEmpty()) font.setPointSizeF(n);
++                else font.setPixelSize(qRound(n));
++            }
++            family.truncate(size.capturedStart());
++        }
++        // Match a known family first (some names contain style words).
++        QString best;
++        for (const QString &candidate : QFontDatabase::families()) {
++            if (candidate.size() > best.size() &&
++                    (family.compare(candidate, Qt::CaseInsensitive) == 0 ||
++                     family.startsWith(candidate + QLatin1Char(' '), Qt::CaseInsensitive) ||
++                     family.startsWith(candidate + QLatin1Char(','), Qt::CaseInsensitive)))
++                best = candidate;
++        }
++        const QString modifiers = best.isEmpty() ? QString() : family.mid(best.size()).toLower();
++        if (!best.isEmpty()) font.setFamily(best);
++        else if (!family.isEmpty()) font.setFamily(family);
++        font.setStyle(QFont::StyleNormal);
++        font.setWeight(QFont::Normal);
++        if (modifiers.contains(QStringLiteral("italic"))) font.setStyle(QFont::StyleItalic);
++        else if (modifiers.contains(QStringLiteral("oblique"))) font.setStyle(QFont::StyleOblique);
++        if (modifiers.contains(QStringLiteral("ultralight")) || modifiers.contains(QStringLiteral("ultra-light")) || modifiers.contains(QStringLiteral("extra-light")))
++            font.setWeight(QFont::ExtraLight);
++        else if (modifiers.contains(QStringLiteral("light"))) font.setWeight(QFont::Light);
++        else if (modifiers.contains(QStringLiteral("semibold")) || modifiers.contains(QStringLiteral("semi-bold")) || modifiers.contains(QStringLiteral("demibold")))
++            font.setWeight(QFont::DemiBold);
++        else if (modifiers.contains(QStringLiteral("ultrabold")) || modifiers.contains(QStringLiteral("ultra-bold")) || modifiers.contains(QStringLiteral("extrabold")))
++            font.setWeight(QFont::ExtraBold);
++        else if (modifiers.contains(QStringLiteral("bold"))) font.setWeight(QFont::Bold);
++        else if (modifiers.contains(QStringLiteral("heavy")) || modifiers.contains(QStringLiteral("black")))
++            font.setWeight(QFont::Black);
++        else if (modifiers.contains(QStringLiteral("medium"))) font.setWeight(QFont::Medium);
++        else if (modifiers.contains(QStringLiteral("thin"))) font.setWeight(QFont::Thin);
++        return font;
++    }
++
++    static QString gtkFontDescription(const QFont &font)
++    {
++        QStringList parts{font.family()};
++        // A trailing comma disambiguates a family ending in a Pango style word.
++        if (font.family().contains(QRegularExpression(QStringLiteral("\\b(?:Normal|Bold|Light|Medium|Heavy|Thin|Italic|Oblique|Black)$"),
++                                                               QRegularExpression::CaseInsensitiveOption)))
++            parts[0] += QLatin1Char(',');
++        const auto weight = font.weight();
++        if (weight <= QFont::Thin) parts << QStringLiteral("Thin");
++        else if (weight <= QFont::ExtraLight) parts << QStringLiteral("Ultra-Light");
++        else if (weight <= QFont::Light) parts << QStringLiteral("Light");
++        else if (weight >= QFont::Black) parts << QStringLiteral("Heavy");
++        else if (weight >= QFont::ExtraBold) parts << QStringLiteral("Ultra-Bold");
++        else if (weight >= QFont::Bold) parts << QStringLiteral("Bold");
++        else if (weight >= QFont::DemiBold) parts << QStringLiteral("Semi-Bold");
++        else if (weight >= QFont::Medium) parts << QStringLiteral("Medium");
++        if (font.style() == QFont::StyleItalic) parts << QStringLiteral("Italic");
++        else if (font.style() == QFont::StyleOblique) parts << QStringLiteral("Oblique");
++        parts << (font.pointSizeF() > 0 ? QString::number(font.pointSizeF(), 'g', 6)
++                                        : QString::number(qMax(1, font.pixelSize())) + QStringLiteral("px"));
++        return parts.join(QLatin1Char(' '));
++    }
++
++    void setupGtkSettings()
++    {
++        auto *page = editor_->findChild<QWidget *>(QStringLiteral("qtcurveUnifiedGtkPage"));
++        if (!page) return;
++        auto *layout = new QVBoxLayout(page);
++        QJsonObject result;
++        QString error;
++        if (!runGtkSettings(QStringLiteral("read"), {}, result, error)) {
++            auto *label = new QLabel(tr("Cannot read GTK settings: %1").arg(error), page);
++            label->setTextFormat(Qt::PlainText);
++            label->setWordWrap(true);
++            layout->addWidget(label);
++            layout->addStretch(1);
++            return;
++        }
++        for (int version = 2; version <= 4; ++version) {
++            auto &choice = gtkChoices_[version - 2];
++            const auto record = result.value(QString::number(version)).toObject();
++            auto *box = new QGroupBox(tr("GTK%1").arg(version), page);
++            auto *form = new QFormLayout(box);
++            choice.theme = new QComboBox(box);
++            choice.theme->setObjectName(QStringLiteral("gtk%1Theme").arg(version));
++            choice.theme->addItem(tr("Default (not set)"), QString());
++            choice.oldTheme = record.value(QStringLiteral("theme")).toString();
++            for (const auto &value : record.value(QStringLiteral("themes")).toArray()) {
++                const QString name = value.toString();
++                choice.theme->addItem(name, name);
++            }
++            // Preserve a previously configured theme even if no longer found.
++            if (!choice.oldTheme.isEmpty() && choice.theme->findData(choice.oldTheme) < 0)
++                choice.theme->addItem(tr("%1 (configured, not found)").arg(choice.oldTheme), choice.oldTheme);
++            choice.theme->setCurrentIndex(qMax(0, choice.theme->findData(choice.oldTheme)));
++            form->addRow(tr("Theme:"), choice.theme);
++            auto *fontRow = new QWidget(box);
++            auto *fontLayout = new QHBoxLayout(fontRow);
++            fontLayout->setContentsMargins(0, 0, 0, 0);
++            choice.oldFont = record.value(QStringLiteral("font")).toString();
++            choice.font = new QLineEdit(choice.oldFont, fontRow);
++            choice.font->setObjectName(QStringLiteral("gtk%1Font").arg(version));
++            choice.font->setPlaceholderText(tr("Default (not set)"));
++            choice.font->setClearButtonEnabled(true);
++            choice.font->setToolTip(tr("GTK font description, e.g. DejaVu Sans 14. Clear to use the toolkit default."));
++            auto *pick = new QPushButton(tr("Choose font..."), fontRow);
++            connect(pick, &QPushButton::clicked, this, [this, version] {
++                auto &c = gtkChoices_[version - 2];
++                bool accepted = false;
++                const QFont font = QFontDialog::getFont(&accepted, fontForPicker(c.font->text()), this,
++                                                       tr("GTK%1 font").arg(version), QFontDialog::DontUseNativeDialog);
++                if (accepted) c.font->setText(gtkFontDescription(font));
++            });
++            fontLayout->addWidget(choice.font, 1);
++            fontLayout->addWidget(pick);
++            form->addRow(tr("Font:"), fontRow);
++            box->setToolTip(record.value(QStringLiteral("file")).toString());
++            const QString problem = record.value(QStringLiteral("error")).toString();
++            if (!problem.isEmpty()) {
++                auto *label = new QLabel(problem, page);
++                label->setTextFormat(Qt::PlainText);
++                label->setWordWrap(true);
++                form->addRow(label);
++                box->setEnabled(false);
++            }
++            layout->addWidget(box);
++        }
++        auto *note = new QLabel(live_
++            ? tr("These settings apply to GTK only. Restart applications after Apply. "
++                 "Existing XSettings managers, portals or environment overrides may take precedence.")
++            : tr("Test profile: GTK settings are saved inside the profile, not to your normal user configuration."), page);
++        note->setWordWrap(true);
++        layout->addWidget(note);
++        layout->addStretch(1);
++    }
++
++    QJsonObject gtkPendingSettings() const
++    {
++        QJsonObject request;
++        for (int version = 2; version <= 4; ++version) {
++            const auto &c = gtkChoices_[version - 2];
++            if (!c.theme || !c.font || !c.theme->isEnabled()) continue;
++            QJsonObject changes;
++            const QString theme = c.theme->currentData().toString();
++            const QString font = c.font->text();
++            if (theme != c.oldTheme)
++                changes.insert(QStringLiteral("theme"), QJsonObject{{QStringLiteral("old"), c.oldTheme}, {QStringLiteral("new"), theme}});
++            if (font != c.oldFont)
++                changes.insert(QStringLiteral("font"), QJsonObject{{QStringLiteral("old"), c.oldFont}, {QStringLiteral("new"), font}});
++            if (!changes.isEmpty()) request.insert(QString::number(version), changes);
++        }
++        return request;
++    }
++
++    bool gtkNeedsGeneration() const
++    {
++        for (int version = 3; version <= 4; ++version) {
++            const auto &c = gtkChoices_[version - 2];
++            if (!c.theme || !c.theme->isEnabled()) continue;
++            const QString theme = c.theme->currentData().toString();
++            if ((theme != c.oldTheme || c.font->text() != c.oldFont) &&
++                    theme == QFileInfo(themeRoot_).fileName()) {
++                // Regenerate legacy QtCurve CSS that used to force TDE fonts,
++                // as well as a theme that has not been generated yet.
++                QFile css(QDir(themeRoot_).filePath(QStringLiteral("gtk-%1.0/gtk.css").arg(version)));
++                if (!css.open(QIODevice::ReadOnly) || !css.readLine().contains("native GTK font settings"))
++                    return true;
++            }
++        }
++        return false;
++    }
++
++    bool saveGtkSettings()
++    {
++        const auto request = gtkPendingSettings();
++        if (request.isEmpty()) return true;
++        QJsonObject result;
++        QString error;
++        if (!runGtkSettings(QStringLiteral("apply"), request, result, error)) {
++            QMessageBox::warning(this, tr("GTK settings"), error);
++            return false;
++        }
++        for (int version = 2; version <= 4; ++version) {
++            auto &c = gtkChoices_[version - 2];
++            if (!c.theme || !c.theme->isEnabled()) continue;
++            const auto record = result.value(QString::number(version)).toObject();
++            // Only refresh the saved baseline for fields that were written.
++            const auto changes = request.value(QString::number(version)).toObject();
++            if (changes.contains(QStringLiteral("theme"))) c.oldTheme = record.value(QStringLiteral("theme")).toString();
++            if (changes.contains(QStringLiteral("font"))) c.oldFont = record.value(QStringLiteral("font")).toString();
++        }
++        return true;
++    }
++
+     // The v3 libgtk-nocsd0 package enables NoCSD for standard Debian Xsession
+     // and systemd user sessions. A same-name, comment-only user override masks
+     // the vendor environment.d file and is also honored by the Xsession hook.
+@@ -331,10 +611,17 @@ private:
+         const QString backup = backupPath_.isEmpty() ? QString() : tr("\nPrevious files backed up to %1").arg(backupPath_);
+         gtkStatus_->setToolTip(output + (diagnostics.isEmpty() ? QString() : QStringLiteral("\n") + diagnostics) + backup);
+         if (ok) {
++            if (deferGtkSave_ && !saveGtkSettings()) {
++                deferGtkSave_ = false;
++                gtkStatus_->setText(tr("GTK themes updated; GTK settings could not be saved. Apply to retry."));
++                return;
++            }
++            deferGtkSave_ = false;
+             gtkStatus_->setText(diagnostics.isEmpty()
+                 ? tr("GTK3/GTK4: themes updated in %1").arg(themeRoot_) + backup
+                 : tr("GTK3/GTK4: themes updated with warnings (hover for details).") + backup);
+         } else {
++            deferGtkSave_ = false;
+             gtkStatus_->setText(tr("QtCurve saved; GTK generation failed. Apply to retry."));
+             QMessageBox::warning(this, tr("GTK theme generation"),
+                 tr("The QtCurve configuration was saved, but GTK generation did not finish.\n%1")
+@@ -348,6 +635,8 @@ private:
+     const bool live_;
+     QString backupPath_;
+     QLabel *gtkStatus_ = nullptr;
++    GtkChoice gtkChoices_[3];
++    bool deferGtkSave_ = false;
+     QCheckBox *noCsd_ = nullptr;
+     QString noCsdMask_;
+     bool noCsdSavedEnabled_ = false;

@@ -1,0 +1,220 @@
+--- a/qt6/config/standalone.cpp
++++ b/qt6/config/standalone.cpp
+@@ -13,6 +13,9 @@
+ #include <QPushButton>
+ #include <QProcess>
+ #include <QStandardPaths>
++#include <QTemporaryDir>
++#include <QStringList>
++#include <QPair>
+ #include <QTimer>
+ #include <QScreen>
+ #include <QStyle>
+@@ -25,17 +28,19 @@
+     Q_OBJECT
+ public:
+     ConfigDialog(QWidget *editor, const QString &path, const QString &themeRoot,
+-                 QWidget *parent = nullptr)
+-        : QDialog(parent), editor_(editor), path_(path), themeRoot_(themeRoot)
++                 bool live, QWidget *parent = nullptr)
++        : QDialog(parent), editor_(editor), path_(path), themeRoot_(themeRoot), live_(live)
+     {
+-        setWindowTitle(tr("QtCurve Unified - test profile"));
++        setWindowTitle(live_ ? tr("QtCurve Unified") : tr("QtCurve Unified - test profile"));
+         auto *layout = new QVBoxLayout(this);
+-        auto *label = new QLabel(tr("Test profile: %1").arg(path_), this);
++        auto *label = new QLabel(live_
++            ? tr("Shared user configuration: %1\nTDE supports only a subset of the modern style options.").arg(path_)
++            : tr("Test profile: %1").arg(path_), this);
+         label->setWordWrap(true);
+         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+         layout->addWidget(label);
+         layout->addWidget(editor_, 1);
+-        gtkStatus_ = new QLabel(tr("GTK3/GTK4: Apply to generate both test themes."), this);
++        gtkStatus_ = new QLabel(tr("GTK3/GTK4: Apply to generate both themes."), this);
+         gtkStatus_->setWordWrap(true);
+         gtkStatus_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+         layout->addWidget(gtkStatus_);
+@@ -92,10 +97,14 @@
+     {
+         if (generating_)
+             return;
++        backupPath_.clear();
++        if (live_ && !backupLiveFiles())
++            return;
+         bool saved = false;
+         if (!QMetaObject::invokeMethod(editor_, "saveStandalone", Qt::DirectConnection,
+                                       Q_RETURN_ARG(bool, saved)) || !saved) {
+-            QMessageBox::critical(this, tr("QtCurve"), tr("Failed to save %1").arg(path_));
++            QMessageBox::critical(this, tr("QtCurve"), tr("Failed to save %1").arg(path_)
++                + (backupPath_.isEmpty() ? QString() : tr("\nBackup: %1").arg(backupPath_)));
+             return;
+         }
+         dirty_ = false;
+@@ -103,6 +112,57 @@
+     }
+ 
+ private:
++    // Snapshot the existing files that Apply can replace or remove. Do not
++    // touch desktop settings, unrelated GTK themes, presets or TDE globals.
++    bool backupLiveFiles()
++    {
++        QList<QPair<QString, QString>> files;
++        auto add = [&files](const QString &source, const QString &relative) {
++            const QFileInfo info(source);
++            if (info.exists() || info.isSymLink())
++                files.append(qMakePair(source, relative));
++        };
++        const QDir configDir = QFileInfo(path_).absoluteDir();
++        add(path_, QStringLiteral("qtcurve/stylerc"));
++        const QString legacy = configDir.absoluteFilePath(QStringLiteral("../qtcurvestylerc"));
++        if (!QFileInfo::exists(path_))
++            add(legacy, QStringLiteral("qtcurvestylerc"));
++        for (const QFileInfo &image : configDir.entryInfoList(
++                QStringList{QStringLiteral("style-bgnd*")}, QDir::Files | QDir::Hidden)) {
++            add(image.absoluteFilePath(), QStringLiteral("qtcurve/") + image.fileName());
++        }
++        for (const QString &major : {QStringLiteral("3"), QStringLiteral("4")}) {
++            const QString relative = QStringLiteral("gtk-%1.0/gtk.css").arg(major);
++            add(QDir(themeRoot_).filePath(relative), QStringLiteral("theme/") + relative);
++        }
++        if (files.isEmpty())
++            return true;
++        const QString env = qEnvironmentVariable("XDG_STATE_HOME");
++        const QString state = QDir::isAbsolutePath(env) ? env : QDir::home().filePath(QStringLiteral(".local/state"));
++        const QString root = QDir(state).filePath(QStringLiteral("qtcurve-unified/backups"));
++        if (!QDir().mkpath(root)) {
++            QMessageBox::critical(this, tr("QtCurve"), tr("Cannot create backup directory %1").arg(root));
++            return false;
++        }
++        QTemporaryDir backup(QDir(root).filePath(QStringLiteral("apply-XXXXXX")));
++        if (!backup.isValid()) {
++            QMessageBox::critical(this, tr("QtCurve"), tr("Cannot create backup: %1").arg(backup.errorString()));
++            return false;
++        }
++        for (const auto &file : files) {
++            const QString destination = backup.filePath(file.second);
++            if (!QFileInfo(file.first).isFile() ||
++                    !QDir().mkpath(QFileInfo(destination).absolutePath()) ||
++                    !QFile::copy(file.first, destination)) {
++                QMessageBox::critical(this, tr("QtCurve"), tr("Cannot back up %1. Nothing was applied.").arg(file.first));
++                return false;
++            }
++        }
++        backupPath_ = backup.path();
++        backup.setAutoRemove(false);
++        return true;
++    }
++
+     void generateGtkThemes()
+     {
+         const QString python = QStandardPaths::findExecutable(QStringLiteral("python3"));
+@@ -116,10 +176,10 @@
+         timedOut_ = false;
+         editor_->setEnabled(false);
+         buttons_->setEnabled(false);
+-        gtkStatus_->setText(tr("GTK3/GTK4: generating test themes..."));
++        gtkStatus_->setText(tr("GTK3/GTK4: generating themes..."));
+         gtkStatus_->setToolTip(QString());
+-        // Both versions use the just-saved stylerc, not the live system profile.
+-        // The generator reads the TDE palette from the normal user location.
++        // Both versions use the just-saved stylerc. The generator reads the
++        // TDE palette from the normal user location, without writing it.
+         timeout_.start(10000);
+         generator_.start(python, {script, QStringLiteral("--style"), path_,
+                                   QStringLiteral("--theme-root"), themeRoot_});
+@@ -131,22 +191,25 @@
+         generating_ = false;
+         editor_->setEnabled(true);
+         buttons_->setEnabled(true);
+-        gtkStatus_->setToolTip(output + (diagnostics.isEmpty() ? QString() : QStringLiteral("\n") + diagnostics));
++        const QString backup = backupPath_.isEmpty() ? QString() : tr("\nPrevious files backed up to %1").arg(backupPath_);
++        gtkStatus_->setToolTip(output + (diagnostics.isEmpty() ? QString() : QStringLiteral("\n") + diagnostics) + backup);
+         if (ok) {
+             gtkStatus_->setText(diagnostics.isEmpty()
+-                ? tr("GTK3/GTK4: test themes updated in %1").arg(themeRoot_)
+-                : tr("GTK3/GTK4: test themes updated with warnings (hover for details)."));
++                ? tr("GTK3/GTK4: themes updated in %1").arg(themeRoot_) + backup
++                : tr("GTK3/GTK4: themes updated with warnings (hover for details).") + backup);
+         } else {
+             gtkStatus_->setText(tr("QtCurve saved; GTK generation failed. Apply to retry."));
+             QMessageBox::warning(this, tr("GTK theme generation"),
+-                tr("The QtCurve test profile was saved, but GTK generation did not finish.\n%1")
+-                    .arg(diagnostics));
++                tr("The QtCurve configuration was saved, but GTK generation did not finish.\n%1")
++                    .arg(diagnostics) + backup);
+         }
+     }
+ 
+     QWidget *editor_;
+     QString path_;
+     QString themeRoot_;
++    const bool live_;
++    QString backupPath_;
+     QLabel *gtkStatus_ = nullptr;
+     QDialogButtonBox *buttons_ = nullptr;
+     QProcess generator_;
+@@ -158,21 +221,45 @@
+ 
+ int main(int argc, char **argv)
+ {
+-    if (argc != 3 || QByteArray(argv[1]) != "--profile") {
+-        std::fprintf(stderr, "Usage: %s --profile DIRECTORY\n", argv[0]);
++    const bool live = argc == 2 && QByteArray(argv[1]) == "--live";
++    if (!live && (argc != 3 || QByteArray(argv[1]) != "--profile")) {
++        std::fprintf(stderr, "Usage: %s --profile DIRECTORY | --live\n", argv[0]);
+         return 2;
+     }
+-    const QString profile = QDir(QString::fromLocal8Bit(argv[2])).absolutePath();
+-    const QString confDir = QDir(profile).filePath(QStringLiteral("qtcurve"));
+-    const QString dataDir = QDir(profile).filePath(QStringLiteral("data"));
+-    if (!QDir().mkpath(confDir) || !QDir().mkpath(dataDir)) {
+-        std::fprintf(stderr, "Cannot create test profile\n");
++    QString confDir, dataDir;
++    if (live) {
++        // Match QtCurve's XDG lookup rules, including rejection of relative paths.
++        auto xdgHome = [](const char *name, const QString &fallback) {
++            const QString value = qEnvironmentVariable(name);
++            return QDir::isAbsolutePath(value) ? value : QDir::home().filePath(fallback);
++        };
++        confDir = QDir(xdgHome("XDG_CONFIG_HOME", QStringLiteral(".config")))
++            .filePath(QStringLiteral("qtcurve"));
++        dataDir = xdgHome("XDG_DATA_HOME", QStringLiteral(".local/share"));
++        // Do not silently save to the standard file while other applications
++        // read a nonstandard file supplied through an override.
++        if (!qgetenv("QTCURVE_CONFIG_FILE").isEmpty() || !qgetenv("QTCURVE_CONFIG_DIR").isEmpty()) {
++            std::fprintf(stderr, "--live requires the standard QtCurve paths; unset QTCURVE_CONFIG_FILE and QTCURVE_CONFIG_DIR first.\n");
++            return 2;
++        }
++    } else {
++        const QString profile = QDir(QString::fromLocal8Bit(argv[2])).absolutePath();
++        confDir = QDir(profile).filePath(QStringLiteral("qtcurve"));
++        dataDir = QDir(profile).filePath(QStringLiteral("data"));
++    }
++    if (!QDir().mkpath(confDir) || (!live && !QDir().mkpath(dataDir))) {
++        std::fprintf(stderr, "Cannot create configuration directory\n");
+         return 2;
+     }
+     const QString config = QDir(confDir).filePath(QStringLiteral("stylerc"));
+     qputenv("QTCURVE_CONFIG_DIR", QFile::encodeName(confDir));
+-    qputenv("QTCURVE_CONFIG_FILE", QFile::encodeName(config));
+-    qputenv("XDG_DATA_HOME", QFile::encodeName(dataDir));
++    if (live) {
++        // Allow the upstream reader to fall back to the legacy qtcurvestylerc.
++        qunsetenv("QTCURVE_CONFIG_FILE");
++    } else {
++        qputenv("QTCURVE_CONFIG_FILE", QFile::encodeName(config));
++        qputenv("XDG_DATA_HOME", QFile::encodeName(dataDir));
++    }
+     qunsetenv("QTCURVE_PREVIEW_CONFIG");
+     // Preserve qt6ct's XDG_CONFIG_HOME, palette and font settings. Add the
+     // build-tree XMLGUI data directory without removing system data paths.
+@@ -210,7 +297,7 @@
+         return 1;
+     }
+     const QString themeRoot = QDir(dataDir).filePath(QStringLiteral("themes/QtCurve-Unified"));
+-    ConfigDialog dialog(editor.release(), config, themeRoot);
++    ConfigDialog dialog(editor.release(), config, themeRoot, live);
+     dialog.exec();
+     return 0;
+ }
