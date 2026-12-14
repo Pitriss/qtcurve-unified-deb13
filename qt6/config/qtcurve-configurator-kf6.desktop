@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=QtCurve Configurator (KF6)
+GenericName=Widget Style Settings
+Comment=Configure the full QtCurve widget style and generate GTK3/GTK4 themes
+Exec=qtcurve-configurator-kf6
+TryExec=qtcurve-configurator-kf6
+Icon=preferences-desktop-theme
+Terminal=false
+Categories=Settings;DesktopSettings;Qt;KDE;
+StartupNotify=true

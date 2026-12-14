@@ -35,6 +35,7 @@
 #include <dirent.h>
 #include <locale.h>
 #include <gmodule.h>
+#include <string>
 
 namespace QtCurve {
 
@@ -92,6 +93,48 @@ kde5Globals()
 {
     static Str::Buff<1024> buff;
     return buff.cat(getHome(), ".config/", KDEGLOBALS_FILE);;
+}
+
+// Read Trinity's own settings only in a Trinity session (or explicitly
+// for a per-process test). Do not use a stale TDE profile on other desktops.
+static bool
+isTdeDesktop(const char *desktop)
+{
+    const std::string names = desktop ? desktop : "";
+    std::string::size_type start = 0;
+    while (start < names.size()) {
+        const auto end = names.find(':', start);
+        const auto name = names.substr(start, end - start);
+        if (!strcasecmp(name.c_str(), "TDE") ||
+            !strcasecmp(name.c_str(), "Trinity")) {
+            return true;
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
+static std::string
+getTdeGlobals()
+{
+    const char *overrideFile = getenv("QTCURVE_TDE_GLOBALS");
+    if (overrideFile && *overrideFile) {
+        return overrideFile;
+    }
+    const char *session = getenv("TDE_FULL_SESSION");
+    const bool fullSession = session &&
+        (!strcasecmp(session, "true") || !strcmp(session, "1"));
+    if (!fullSession && !isTdeDesktop(getenv("XDG_CURRENT_DESKTOP")) &&
+        !isTdeDesktop(getenv("DESKTOP_SESSION"))) {
+        return {};
+    }
+    const char *home = getenv(getuid() ? "TDEHOME" : "TDEROOTHOME");
+    const std::string base = home && *home ? home :
+        std::string(getHome()) + ".trinity";
+    return base + "/share/config/kdeglobals";
 }
 
 static const char*
@@ -346,6 +389,42 @@ static GdkColor readColor(const char *line)
     return col;
 }
 
+// TDE / KDE3 stores these palette roles in [General], not [Colors:*].
+// In particular, windowBackground is the view/base color, not the widget
+// background. Preserve all independent foreground/background roles.
+static unsigned
+readTdeColor(const char *line)
+{
+    static const struct {
+        const char *key;
+        QtColorRoles role;
+    } roles[] = {
+        {"background=", COLOR_WINDOW},
+        {"foreground=", COLOR_WINDOW_TEXT},
+        {"windowBackground=", COLOR_BACKGROUND},
+        {"windowForeground=", COLOR_TEXT},
+        {"alternateBackground=", COLOR_LV},
+        {"buttonBackground=", COLOR_BUTTON},
+        {"buttonForeground=", COLOR_BUTTON_TEXT},
+        {"selectBackground=", COLOR_SELECTED},
+        {"selectForeground=", COLOR_TEXT_SELECTED},
+    };
+    for (const auto &entry : roles) {
+        const size_t len = strlen(entry.key);
+        if (!strncasecmp(line, entry.key, len)) {
+            int r, g, b;
+            char extra;
+            if (sscanf(line + len, "%d,%d,%d %c", &r, &g, &b, &extra) != 3 ||
+                r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+                return 0;
+            }
+            qtSettings.colors[PAL_ACTIVE][entry.role] = setGdkColor(r, g, b);
+            return 1u << entry.role;
+        }
+    }
+    return 0;
+}
+
 static int readInt(const char *line, int offset)
 {
     return line[offset]!='\0' ? atoi(&line[offset]) : 0;
@@ -521,9 +600,10 @@ static void readKwinrc()
     }
 }
 
-static void readKdeGlobals(const char *rc, int rd, bool first)
+static void readKdeGlobals(const char *rc, int rd, bool first,
+                           ColorEffect (&effects)[2], bool tde = false)
 {
-    ColorEffect   effects[2];
+    unsigned tdeColors = 0;
     int found = 0;
     int colorsFound = 0;
     char          line[MAX_CONFIG_INPUT_LINE_LEN+1];
@@ -583,9 +663,13 @@ static void readKdeGlobals(const char *rc, int rd, bool first)
         int section=SECT_NONE;
 
         if(qtSettings.debug)
-            fprintf(stderr, DEBUG_PREFIX"Reading kdeglobals - %s\n", rc);
+            fprintf(stderr, DEBUG_PREFIX"Reading %skdeglobals - %s\n",
+                    tde ? "TDE " : "", rc);
 
-        while(found!=rd && nullptr!=fgets(line, MAX_CONFIG_INPUT_LINE_LEN, f))
+        while(found!=rd && nullptr!=fgets(line, MAX_CONFIG_INPUT_LINE_LEN, f)) {
+            if (tde && section == SECT_GENERAL && (rd & RD_KDE4_PAL)) {
+                tdeColors |= readTdeColor(line);
+            }
             if(line[0]=='[')
             {
                 if(0==strncasecmp(line, "[Icons]", 7))
@@ -835,6 +919,7 @@ static void readKdeGlobals(const char *rc, int rd, bool first)
             }
             else if(found==rd)
                 break;
+        }
 
         fclose(f);
     }
@@ -842,6 +927,26 @@ static void readKdeGlobals(const char *rc, int rd, bool first)
     {
         // don't repeat the settings below, as that would probably override settings read from file.
         return;
+    }
+
+    // TDE has no KDE4 decoration/tooltip palette in its [General] group.
+    // Derive these roles from the supplied colors rather than mixing in the
+    // unrelated light default theme. If alternateBackground is absent, use
+    // the base color instead of a potentially white fallback stripe.
+    auto &active = qtSettings.colors[PAL_ACTIVE];
+    if (tdeColors & (1u << COLOR_WINDOW)) {
+        active[COLOR_TOOLTIP] = active[COLOR_WINDOW];
+    }
+    if (tdeColors & (1u << COLOR_WINDOW_TEXT)) {
+        active[COLOR_TOOLTIP_TEXT] = active[COLOR_WINDOW_TEXT];
+    }
+    if (tdeColors & (1u << COLOR_SELECTED)) {
+        active[COLOR_FOCUS] = active[COLOR_SELECTED];
+        active[COLOR_HOVER] = active[COLOR_SELECTED];
+    }
+    if ((tdeColors & (1u << COLOR_BACKGROUND)) &&
+        !(tdeColors & (1u << COLOR_LV))) {
+        active[COLOR_LV] = active[COLOR_BACKGROUND];
     }
 
     int eff = 0;
@@ -1152,11 +1257,24 @@ qtSettingsInit()
                                  kde5Globals(),
                                  nullptr};
 
+            // Keep the initialized effects across layered configuration reads.
+            // Previously non-first reads could use uninitialized effects.
+            ColorEffect effects[2] = {};
+            const int flags = RD_ICONS|RD_SMALL_ICON_SIZE|RD_TOOLBAR_STYLE|
+                RD_TOOLBAR_ICON_SIZE|RD_BUTTON_ICONS|
+                RD_LIST_SHADE|RD_KDE4_PAL|RD_CONTRAST|RD_STYLE|
+                RD_DRAG_DIST|RD_DRAG_TIME;
             for(f=0; 0!=files[f]; ++f)
-                readKdeGlobals(files[f], RD_ICONS|RD_SMALL_ICON_SIZE|RD_TOOLBAR_STYLE|RD_MENU_FONT|RD_TB_FONT|
-                               RD_TOOLBAR_ICON_SIZE|RD_BUTTON_ICONS|RD_LIST_SHADE|
-                               (RD_KDE4_PAL|RD_FONT|RD_CONTRAST|RD_STYLE|RD_DRAG_DIST|RD_DRAG_TIME),
-                               0==f);
+                readKdeGlobals(files[f], flags, 0==f, effects);
+
+            const std::string tdeGlobals = getTdeGlobals();
+            if (!tdeGlobals.empty()) {
+                // Override the palette only. Font selection belongs to GTK2
+                // itself, not KDE/TDE, and must not be forced by the engine.
+                readKdeGlobals(tdeGlobals.c_str(), RD_KDE4_PAL|
+                               RD_CONTRAST|RD_LIST_SHADE,
+                               false, effects, true);
+            }
             }
 
 #ifdef QTC_GTK2_STYLE_SUPPORT
@@ -1440,9 +1558,6 @@ qtSettingsInit()
 
             if((settings=gtk_settings_get_default()))
             {
-                if(qtSettings.fonts[FONT_GENERAL])
-                    g_object_set(settings, "gtk-font-name", qtSettings.fonts[FONT_GENERAL], nullptr);
-
                 gtk_settings_set_long_property(settings, "gtk-toolbar-style", qtSettings.toolbarStyle, "KDE-Settings");
                 if(qtSettings.debug) fprintf(stderr, DEBUG_PREFIX "gtk-toolbar-style %d\n", qtSettings.toolbarStyle);
                 if (gtk_check_version(2, 4, 0) == nullptr) {
@@ -1470,65 +1585,18 @@ qtSettingsInit()
                 gtk_settings_set_long_property(settings, "gtk-menu-popup-delay", opts.menuDelay, "KDE-Settings");
             }
 
-            if(qtSettings.fonts[FONT_GENERAL])
-            {
-                static const char *constFormat="style \"" RC_SETTING "Fnt\" {font_name=\"%s\"} "
-                                               "widget_class \"*\" style \"" RC_SETTING "Fnt\" ";
-                tmpStr=(char *)realloc(tmpStr, strlen(constFormat)+strlen(qtSettings.fonts[FONT_GENERAL])+1);
-
-                sprintf(tmpStr, constFormat, qtSettings.fonts[FONT_GENERAL]);
-                gtk_rc_parse_string(tmpStr);
-            }
-
-            if(qtSettings.fonts[FONT_BOLD] && qtSettings.fonts[FONT_GENERAL] && strcmp(qtSettings.fonts[FONT_BOLD], qtSettings.fonts[FONT_GENERAL]))
-            {
-                static const char *constBoldPrefix="style \"" RC_SETTING "BFnt\"{font_name=\"";
-                static const char *constBoldSuffix="\"} class \"GtkProgress\" style \"" RC_SETTING "BFnt\" "
-                                                   "widget_class \"*GtkProgress*\" style \"" RC_SETTING "BFnt\" ";
-
-                if(opts.gbLabel&GB_LBL_BOLD)
-                {
-                    static const char *constStdPrefix="style \"" RC_SETTING "Fnt\"{font_name=\"";
-                    static const char *constStdSuffix="\"} ";
-                    static const char *constGrpBoxBoldSuffix="widget_class \"*Frame.GtkLabel\" style \"" RC_SETTING "BFnt\" "
-                                                             "widget_class \"*Statusbar.*Frame.GtkLabel\" style \"" RC_SETTING "Fnt\"";
-                    tmpStr=(char *)realloc(tmpStr, strlen(constStdPrefix)+strlen(qtSettings.fonts[FONT_GENERAL])+strlen(constStdSuffix)+
-                                                   strlen(constBoldPrefix)+strlen(qtSettings.fonts[FONT_BOLD])+
-                                                   (opts.boldProgress ? strlen(constBoldSuffix) : strlen(constStdSuffix))+
-                                                   strlen(constGrpBoxBoldSuffix)+1);
-
-                    sprintf(tmpStr, "%s%s%s%s%s%s%s",
-                                    constStdPrefix, qtSettings.fonts[FONT_GENERAL], constStdSuffix,
-                                    constBoldPrefix, qtSettings.fonts[FONT_BOLD], opts.boldProgress ? constBoldSuffix : constStdSuffix,
-                                    constGrpBoxBoldSuffix);
-                }
-                else if(opts.boldProgress)
-                {
-                    tmpStr=(char *)realloc(tmpStr, strlen(constBoldPrefix)+strlen(qtSettings.fonts[FONT_BOLD])+strlen(constBoldSuffix)+1);
-                    sprintf(tmpStr, "%s%s%s", constBoldPrefix, qtSettings.fonts[FONT_BOLD], constBoldSuffix);
-                }
-
-                gtk_rc_parse_string(tmpStr);
-            }
-
-            if(qtSettings.fonts[FONT_MENU] && qtSettings.fonts[FONT_GENERAL] && strcmp(qtSettings.fonts[FONT_MENU], qtSettings.fonts[FONT_GENERAL]))
-            {
-                static const char *constFormat="style \"" RC_SETTING "MFnt\" {font_name=\"%s\"} "
-                                               "widget_class \"*.*MenuItem.*\" style \"" RC_SETTING "MFnt\" ";
-                tmpStr=(char *)realloc(tmpStr, strlen(constFormat)+strlen(qtSettings.fonts[FONT_MENU])+1);
-
-                sprintf(tmpStr, constFormat, qtSettings.fonts[FONT_MENU]);
-                gtk_rc_parse_string(tmpStr);
-            }
-
-            if(qtSettings.fonts[FONT_TOOLBAR] && qtSettings.fonts[FONT_GENERAL] && strcmp(qtSettings.fonts[FONT_TOOLBAR], qtSettings.fonts[FONT_GENERAL]))
-            {
-                static const char *constFormat="style \"" RC_SETTING "TbFnt\" {font_name=\"%s\"} "
-                                               "widget_class \"*.*Toolbar.*\" style \"" RC_SETTING "TbFnt\" ";
-                tmpStr=(char *)realloc(tmpStr, strlen(constFormat)+strlen(qtSettings.fonts[FONT_TOOLBAR])+1);
-
-                sprintf(tmpStr, constFormat, qtSettings.fonts[FONT_TOOLBAR]);
-                gtk_rc_parse_string(tmpStr);
+            // Preserve the bold-progress/group-label options without imposing
+            // a family or size. GTK merges these partial Pango descriptions
+            // with the active GtkSettings font.
+            if (opts.boldProgress || (opts.gbLabel & GB_LBL_BOLD)) {
+                gtk_rc_parse_string("style \"" RC_SETTING "BFnt\" { font_name=\"Bold\" }");
+                if (opts.boldProgress)
+                    gtk_rc_parse_string("class \"GtkProgress\" style \"" RC_SETTING "BFnt\" "
+                                        "widget_class \"*GtkProgress*\" style \"" RC_SETTING "BFnt\"");
+                if (opts.gbLabel & GB_LBL_BOLD)
+                    gtk_rc_parse_string("style \"" RC_SETTING "NFnt\" { font_name=\"Normal\" } "
+                                        "widget_class \"*Frame.GtkLabel\" style \"" RC_SETTING "BFnt\" "
+                                        "widget_class \"*Statusbar.*Frame.GtkLabel\" style \"" RC_SETTING "NFnt\"");
             }
 
             if((opts.thin&THIN_MENU_ITEMS))

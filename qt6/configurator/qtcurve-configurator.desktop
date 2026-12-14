@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=QtCurve Unified Configurator
+GenericName=Widget Style Settings
+Comment=Configure QtCurve and generate GTK3/GTK4 theme CSS
+Exec=qtcurve-configurator
+TryExec=qtcurve-configurator
+Icon=preferences-desktop-theme
+Terminal=false
+Categories=Settings;DesktopSettings;Qt;
+StartupNotify=true

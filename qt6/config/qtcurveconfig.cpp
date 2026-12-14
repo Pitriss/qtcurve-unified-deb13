@@ -46,11 +46,18 @@
 
 // Qt
 #include <QCheckBox>
+#include <QColor>
+#include <QColorDialog>
 #include <QComboBox>
+#include <QFormLayout>
 #include <QFrame>
+#include <QGroupBox>
+#include <QLabel>
 #include <QFileInfo>
 #include <QBoxLayout>
+#include <QPushButton>
 #include <QTreeWidget>
+#include <QPalette>
 #include <QPainter>
 #include <QSettings>
 #include <QDBusConnection>
@@ -863,6 +870,10 @@ QtCurveConfig::QtCurveConfig(QWidget *parent)
                readyForPreview(false)
 {
     setupUi(this);
+    if (qApp->property("qtcUnifiedStandalone").toBool()) {
+        exportKde3Button->setEnabled(false);
+        exportQt3Button->setEnabled(false);
+    }
     setObjectName("QtCurveConfigDialog");
     titleLabel->setText(QString("QtCurve %1 - (C) Craig Drummond, 2003-2010 & "
                                 "Yichao Yu, 2013-2015").arg(qtcVersion()));
@@ -1248,8 +1259,25 @@ QSize QtCurveConfig::sizeHint() const
 
 void QtCurveConfig::save()
 {
+    saveImpl(false);
+}
+
+bool QtCurveConfig::standaloneReady() const
+{
+    return kwin->ok();
+}
+
+bool QtCurveConfig::saveStandalone()
+{
+    if (!qApp->property("qtcUnifiedStandalone").toBool())
+        return false;
+    return saveImpl(true);
+}
+
+bool QtCurveConfig::saveImpl(bool standalone)
+{
     if (!kwin->ok())
-        return;
+        return false;
 
     Options opts = presets[currentText].opts;
 
@@ -1279,6 +1307,21 @@ void QtCurveConfig::save()
     else
         removeInstalledThemeFile(BGND_FILE MENU_FILE);
 
+    // The standalone editor writes only its explicitly selected profile.
+    // Do not run the legacy cleanup or update the user's window manager.
+    if (standalone) {
+        const QString path = QFile::decodeName(QtCurve::getConfDir()) + QStringLiteral("stylerc");
+        KConfig config(path, KConfig::SimpleConfig);
+        if (!config.isConfigWritable(false) ||
+            !qtcWriteConfig(&config, opts, presets[defaultText].opts, true) ||
+            !config.sync() || !QFileInfo::exists(path))
+            return false;
+        presets[currentText] = Preset(opts);
+        qputenv(QTCURVE_PREVIEW_CONFIG, "");
+        emit changed(false);
+        return true;
+    }
+
     // avoid surprises and always save the full config
     qtcWriteConfig(nullptr, opts, presets[defaultText].opts, true);
 
@@ -1305,6 +1348,7 @@ void QtCurveConfig::save()
     // Remove QTCURVE_PREVIEW_CONFIG setting, so that main kcmstyle
     // preview does not revert to default settings!
     qputenv(QTCURVE_PREVIEW_CONFIG, "");
+    return true;
 }
 
 void QtCurveConfig::defaults()
@@ -1693,7 +1737,9 @@ void QtCurveConfig::setupStack()
         connect(qtcSlot(kwin, changed), qtcSlot(this, updateChanged));
     }
     stack->insertWidget(i, kwin);
-    new CStackItem(stackList, i18n("Window Manager"), i++);
+    auto *wmItem = new CStackItem(stackList, i18n("Window Manager"), i++);
+    if (qApp->property("qtcUnifiedStandalone").toBool())
+        wmItem->setHidden(true);
 
     new CStackItem(stackList, i18n("Window buttons"), i++);
     new CStackItem(stackList, i18n("Window button colors"), i++);
@@ -1707,6 +1753,125 @@ void QtCurveConfig::setupStack()
     new CStackItem(stackList, i18n("Legacy"), i++);
     new CStackItem(stackList, i18n("Custom Gradients"), i++);
     new CStackItem(stackList, i18n("Custom Shades"), i++);
+
+    if (qApp->property("qtcUnifiedStandalone").toBool()) {
+        auto *gtkPage = new QWidget(stack);
+        gtkPage->setObjectName(QStringLiteral("qtcurveUnifiedGtkPage"));
+        const int gtkPageIndex = stack->addWidget(gtkPage);
+        new CStackItem(stackList, i18n("GTK"), gtkPageIndex);
+
+        auto *tdePage = new QWidget(stack);
+        tdePage->setObjectName(QStringLiteral("qtcurveUnifiedTdePage"));
+        auto *tdeLayout = new QVBoxLayout(tdePage);
+        auto *note = new QLabel(i18n("TDE supports only a subset of the modern style options."), tdePage);
+        note->setWordWrap(true);
+        note->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        tdeLayout->addWidget(note);
+        tdeLayout->addStretch(1);
+        // Use the actual stack index and the upstream CStackItem type: the
+        // selection handler expects CStackItem, not a generic tree item.
+        const int pageIndex = stack->addWidget(tdePage);
+        new CStackItem(stackList, i18n("TDE"), pageIndex);
+
+        // Keep configurator navigation colors separate from the desktop palette
+        // and from the QtCurve stylerc. The local QTreeWidget palette is consumed
+        // by QtCurve's item-view selection renderer.
+        auto *configuratorPage = new QWidget(stack);
+        configuratorPage->setObjectName(QStringLiteral("qtcurveUnifiedConfiguratorPage"));
+        auto *configuratorLayout = new QVBoxLayout(configuratorPage);
+        auto *description = new QLabel(
+            i18n("Customize the selected-item colors of this configurator's left navigation only. "
+                 "These settings do not change the desktop color scheme or the QtCurve style configuration."),
+            configuratorPage);
+        description->setWordWrap(true);
+        configuratorLayout->addWidget(description);
+
+        auto *colorGroup = new QGroupBox(i18n("Selected navigation item"), configuratorPage);
+        auto *colorForm = new QFormLayout(colorGroup);
+        auto *backgroundButton = new QPushButton(colorGroup);
+        auto *foregroundButton = new QPushButton(colorGroup);
+        colorForm->addRow(i18n("Background:"), backgroundButton);
+        colorForm->addRow(i18n("Text:"), foregroundButton);
+        configuratorLayout->addWidget(colorGroup);
+
+        auto *resetColors = new QPushButton(i18n("Use QtCurve palette"), configuratorPage);
+        configuratorLayout->addWidget(resetColors, 0, Qt::AlignLeft);
+        configuratorLayout->addStretch(1);
+
+        auto *colorSettings = new QSettings(QSettings::IniFormat, QSettings::UserScope,
+                                            QStringLiteral("QtCurve"),
+                                            QStringLiteral("qtcurve-configurator-kf6"), this);
+        colorSettings->beginGroup(QStringLiteral("Navigation"));
+        const QPalette originalNavigationPalette = stackList->palette();
+        const QColor defaultBackground = originalNavigationPalette.color(
+            QPalette::Active, QPalette::Highlight);
+        const QColor defaultForeground = originalNavigationPalette.color(
+            QPalette::Active, QPalette::HighlightedText);
+        auto applyNavigationColors = [this, colorSettings, backgroundButton,
+                                      foregroundButton, defaultBackground, defaultForeground] {
+            QColor background = colorSettings->value(
+                QStringLiteral("selectedBackground"), defaultBackground).value<QColor>();
+            QColor foreground = colorSettings->value(
+                QStringLiteral("selectedForeground"), defaultForeground).value<QColor>();
+            if (!background.isValid())
+                background = defaultBackground;
+            if (!foreground.isValid())
+                foreground = defaultForeground;
+
+            QPalette palette = stackList->palette();
+            for (QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive}) {
+                palette.setColor(group, QPalette::Highlight, background);
+                palette.setColor(group, QPalette::HighlightedText, foreground);
+            }
+            stackList->setPalette(palette);
+
+            auto updateSwatch = [](QPushButton *button, const QColor &color) {
+                const QColor textColor = color.lightness() > 140 ? Qt::black : Qt::white;
+                button->setText(color.name().toUpper());
+                button->setStyleSheet(QStringLiteral(
+                    "QPushButton { background-color: %1; color: %2; }")
+                    .arg(color.name(), textColor.name()));
+            };
+            updateSwatch(backgroundButton, background);
+            updateSwatch(foregroundButton, foreground);
+        };
+        connect(backgroundButton, &QPushButton::clicked, this,
+                [configuratorPage, colorSettings, applyNavigationColors, defaultBackground] {
+            const QColor current = colorSettings->value(
+                QStringLiteral("selectedBackground"), defaultBackground).value<QColor>();
+            const QColor selected = QColorDialog::getColor(
+                current.isValid() ? current : defaultBackground, configuratorPage,
+                i18n("Selected navigation background"));
+            if (!selected.isValid())
+                return;
+            colorSettings->setValue(QStringLiteral("selectedBackground"), selected);
+            colorSettings->sync();
+            applyNavigationColors();
+        });
+        connect(foregroundButton, &QPushButton::clicked, this,
+                [configuratorPage, colorSettings, applyNavigationColors, defaultForeground] {
+            const QColor current = colorSettings->value(
+                QStringLiteral("selectedForeground"), defaultForeground).value<QColor>();
+            const QColor selected = QColorDialog::getColor(
+                current.isValid() ? current : defaultForeground, configuratorPage,
+                i18n("Selected navigation text"));
+            if (!selected.isValid())
+                return;
+            colorSettings->setValue(QStringLiteral("selectedForeground"), selected);
+            colorSettings->sync();
+            applyNavigationColors();
+        });
+        connect(resetColors, &QPushButton::clicked, this, [colorSettings, applyNavigationColors] {
+            colorSettings->remove(QStringLiteral("selectedBackground"));
+            colorSettings->remove(QStringLiteral("selectedForeground"));
+            colorSettings->sync();
+            applyNavigationColors();
+        });
+        applyNavigationColors();
+
+        const int configuratorPageIndex = stack->addWidget(configuratorPage);
+        new CStackItem(stackList, i18n("Configurator"), configuratorPageIndex);
+    }
 
     stackList->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);
     stackList->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -1724,9 +1889,12 @@ QtCurveConfig::setupPresets(const Options &currentStyle,
     {
         // Make unique list of relative paths
         QHash<QString, QString> files_map;
-        QStringList dirs = QStandardPaths::locateAll(QStandardPaths::GenericConfigLocation,
-                                                     QStringLiteral("QtCurve"),
-                                                     QStandardPaths::LocateDirectory);
+        const bool standalone = qApp->property("qtcUnifiedStandalone").toBool();
+        const QStringList dirs = standalone
+            ? QStringList{QtCurve::qtcSaveDir()}
+            : QStandardPaths::locateAll(QStandardPaths::GenericConfigLocation,
+                                        QStringLiteral("QtCurve"),
+                                        QStandardPaths::LocateDirectory);
         for (const QString &dir: dirs) {
             const QDir d(dir);
             const QStringList fileNames = d.entryList(QStringList() << QStringLiteral("*" EXTENSION));
@@ -1734,7 +1902,7 @@ QtCurveConfig::setupPresets(const Options &currentStyle,
                 if (!files_map.contains(file)) {
                     auto abspath = d.absoluteFilePath(file);
                     files_map.insert(file, abspath);
-                    files.append(file);
+                    files.append(standalone ? abspath : file);
                 }
             }
         }
@@ -2044,6 +2212,8 @@ void QtCurveConfig::stopSelected()
 
 void QtCurveConfig::exportKDE3()
 {
+    if (qApp->property("qtcUnifiedStandalone").toBool())
+        return;
 #if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5, 100, 0)
     if(KMessageBox::PrimaryAction==KMessageBox::questionTwoActions(this,
 #else
@@ -2097,6 +2267,8 @@ void QtCurveConfig::exportKDE3()
 
 void QtCurveConfig::exportQt()
 {
+    if (qApp->property("qtcUnifiedStandalone").toBool())
+        return;
 #if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5, 100, 0)
     if(KMessageBox::PrimaryAction==KMessageBox::questionTwoActions(this,
 #else

@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.kde.qtcurve",
+        "Name": "QtCurve",
+        "Description": "QtCurve window decoration for KDE Plasma 6",
+        "EnabledByDefault": false
+    },
+    "org.kde.kdecoration3": {
+        "blur": false,
+        "recommendedBorderSize": "Normal",
+        "styles": ["titled"]
+    }
+}

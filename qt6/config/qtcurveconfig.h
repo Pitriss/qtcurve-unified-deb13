@@ -111,6 +111,8 @@ Q_SIGNALS:
 public Q_SLOTS:
     void save();
     void defaults();
+    bool saveStandalone();
+    bool standaloneReady() const;
 
 private Q_SLOTS:
     void exportKDE3();
@@ -147,6 +149,7 @@ public:
     Shading currentShading() const;
 
 private:
+    bool saveImpl(bool standalone);
     void activeTabAppearanceChanged();
     void addGradStop();
     void bgndAppearanceChanged();
