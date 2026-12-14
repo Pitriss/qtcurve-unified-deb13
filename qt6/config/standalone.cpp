@@ -1,6 +1,7 @@
 // Standalone build-tree launcher for the upstream QtCurve configurator.
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QFontDialog>
@@ -34,9 +35,26 @@
 #include <QSaveFile>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QStackedWidget>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 #include <cstdio>
+#ifdef QTC_QT6_FULL_STANDALONE
+#include "qtcurveconfig.h"
+#include <common/config_file.h>
+#include <kconfig.h>
+#endif
 #include <memory>
+
+static QString gtkGeneratorPath()
+{
+    const QString buildTree = QDir(QCoreApplication::applicationDirPath())
+        .filePath(QStringLiteral("generate-theme.py"));
+    if (QFileInfo(buildTree).isReadable())
+        return buildTree;
+    return QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                  QStringLiteral("qtcurve/generate-theme.py"));
+}
 
 class ConfigDialog final : public QDialog {
     Q_OBJECT
@@ -584,8 +602,7 @@ private:
     void generateGtkThemes()
     {
         const QString python = QStandardPaths::findExecutable(QStringLiteral("python3"));
-        const QString script = QDir(QCoreApplication::applicationDirPath())
-            .filePath(QStringLiteral("generate-theme.py"));
+        const QString script = gtkGeneratorPath();
         if (python.isEmpty() || !QFileInfo(script).isReadable()) {
             generationDone(false, tr("Python 3 or the bundled GTK theme generator is missing."));
             return;
@@ -649,15 +666,201 @@ private:
     bool dirty_ = false;
 };
 
+
+#ifdef QTC_QT6_FULL_STANDALONE
+static bool writeSelfTestSnapshot(const QString &path, const Options &options,
+                                  const Options &defaults)
+{
+    KConfig config(path, KConfig::SimpleConfig);
+    return qtcWriteConfig(&config, options, defaults, true) && config.sync();
+}
+
+static QByteArray readSelfTestFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return file.readAll();
+}
+
+static void printSelfTestDiff(const QByteArray &expected, const QByteArray &actual)
+{
+    const QList<QByteArray> expectedLines = expected.split('\n');
+    const QList<QByteArray> actualLines = actual.split('\n');
+    for (const QByteArray &line : expectedLines) {
+        if (!line.isEmpty() && !actualLines.contains(line))
+            std::fprintf(stderr, "  expected only: %s\n", line.constData());
+    }
+    for (const QByteArray &line : actualLines) {
+        if (!line.isEmpty() && !expectedLines.contains(line))
+            std::fprintf(stderr, "  actual only:   %s\n", line.constData());
+    }
+}
+
+static int runFullEditorSelfTest(QtCurveConfig *editor, const QString &configDir)
+{
+    auto *navigation = editor->findChild<QTreeWidget *>(QStringLiteral("stackList"));
+    auto *pages = editor->findChild<QStackedWidget *>(QStringLiteral("stack"));
+    if (!navigation || navigation->topLevelItemCount() < 32 || !pages || pages->count() < 32) {
+        std::fprintf(stderr, "SELF-TEST FAIL: full upstream navigation/pages were not created.\n");
+        return 1;
+    }
+
+    Options defaults;
+    qtcDefaultSettings(&defaults);
+    Options sample = defaults;
+    sample.round = ROUND_FULL;
+    sample.embolden = !defaults.embolden;
+    sample.appearance = APPEARANCE_DULL_GLASS;
+    sample.bgndAppearance = APPEARANCE_CUSTOM1;
+    sample.bgndOpacity = 73;
+    sample.menuBgndOpacity = 61;
+    sample.dlgOpacity = 82;
+    sample.sliderWidth = 19;
+    // qtcCheckConfig() disables the second GTK combo arrow unless
+    // GTK combo menus are enabled; keep this fixture combination valid.
+    sample.gtkComboMenus = true;
+    sample.doubleGtkComboArrow = true;
+    sample.menuDelay = 173;
+    sample.menuCloseDelay = 417;
+    sample.tabBgnd = 3;
+    sample.colorSelTab = 44;
+    sample.highlightFactor = 8;
+    sample.gbFactor = -9;
+    sample.shadowSize = defaults.shadowSize;
+    sample.windowDrag = 1;
+    sample.square = SQUARE_ENTRY | SQUARE_SCROLLVIEW;
+    sample.customSlidersColor = QColor(QStringLiteral("#345678"));
+    sample.customMenubarsColor = QColor(QStringLiteral("#456789"));
+    sample.customMenuNormTextColor = QColor(QStringLiteral("#223344"));
+    sample.customMenuSelTextColor = QColor(QStringLiteral("#f0e0d0"));
+    sample.customMenuStripeColor = QColor(QStringLiteral("#56789a"));
+    sample.customCheckRadioColor = QColor(QStringLiteral("#6789ab"));
+    sample.customComboBtnColor = QColor(QStringLiteral("#789abc"));
+    sample.customSortedLvColor = QColor(QStringLiteral("#89abcd"));
+    sample.customCrBgndColor = QColor(QStringLiteral("#9abcde"));
+    sample.customProgressColor = QColor(QStringLiteral("#abcdee"));
+    sample.customMenuTextColor = true;
+    sample.shadeSliders = SHADE_CUSTOM;
+    sample.shadeMenubars = SHADE_CUSTOM;
+    sample.menuStripe = SHADE_CUSTOM;
+    sample.shadeCheckRadio = SHADE_CUSTOM;
+    sample.comboBtn = SHADE_CUSTOM;
+    sample.sortedLv = SHADE_CUSTOM;
+    sample.crColor = SHADE_CUSTOM;
+    sample.progressColor = SHADE_CUSTOM;
+    for (int i = 0; i < QTC_NUM_STD_SHADES; ++i)
+        sample.customShades[i] = 0.82 + (0.02 * i);
+    sample.customAlphas[0] = 0.35;
+    sample.customAlphas[1] = 0.65;
+    Gradient gradient;
+    gradient.border = GB_3D;
+    gradient.stops.insert(GradientStop(0.0, 1.0, 1.0));
+    gradient.stops.insert(GradientStop(1.0, 0.78, 1.0));
+    sample.customGradient[APPEARANCE_CUSTOM1] = gradient;
+    sample.titlebarButtons |= TITLEBAR_BUTTON_COLOR | TITLEBAR_BUTTON_ICON_COLOR;
+    // setWidgetOptions()/setOptions() intentionally materialize all titlebar
+    // button colors, using black for entries absent from the source map. The
+    // config writer only serializes a complete 3 x NUM_TITLEBAR_BUTTONS map,
+    // so the round-trip fixture must model that normalized representation.
+    for (int i = 0; i < NUM_TITLEBAR_BUTTONS * 3; ++i) {
+        sample.titlebarButtonColors[i] = QColor(30 + (i % NUM_TITLEBAR_BUTTONS) * 12,
+                                                40 + (i / NUM_TITLEBAR_BUTTONS) * 40,
+                                                60 + (i * 3) % 120);
+    }
+    sample.titlebarButtonColors[TITLEBAR_CLOSE] = QColor(QStringLiteral("#c06060"));
+    sample.noBgndGradientApps.insert(QStringLiteral("qtcurve-selftest"));
+    sample.noMenuStripeApps.insert(QStringLiteral("qtcurve-selftest"));
+    sample.menubarApps.insert(QStringLiteral("qtcurve-selftest"));
+    sample.statusbarApps.insert(QStringLiteral("qtcurve-selftest"));
+
+    const QString expectedPath = QDir(configDir).filePath(QStringLiteral("selftest-expected.stylerc"));
+    const QString actualPath = QDir(configDir).filePath(QStringLiteral("selftest-actual.stylerc"));
+    const QString readbackPath = QDir(configDir).filePath(QStringLiteral("selftest-readback.stylerc"));
+    if (!writeSelfTestSnapshot(expectedPath, sample, defaults)) {
+        std::fprintf(stderr, "SELF-TEST FAIL: could not write expected Options snapshot.\n");
+        return 1;
+    }
+
+    editor->setWidgetOptions(sample);
+    Options captured;
+    qtcDefaultSettings(&captured);
+    editor->setOptions(captured);
+    if (!writeSelfTestSnapshot(actualPath, captured, defaults)) {
+        std::fprintf(stderr, "SELF-TEST FAIL: could not write UI-captured Options snapshot.\n");
+        return 1;
+    }
+    const QByteArray expected = readSelfTestFile(expectedPath);
+    const QByteArray actual = readSelfTestFile(actualPath);
+    if (expected.isEmpty() || actual != expected) {
+        std::fprintf(stderr, "SELF-TEST FAIL: UI setWidgetOptions/setOptions round-trip lost settings.\n");
+        printSelfTestDiff(expected, actual);
+        std::fprintf(stderr, "Expected: %s\nActual: %s\n", qPrintable(expectedPath), qPrintable(actualPath));
+        return 1;
+    }
+
+    Options loaded;
+    qtcDefaultSettings(&loaded);
+    if (!qtcReadConfig(expectedPath, &loaded, &defaults, false)) {
+        std::fprintf(stderr, "SELF-TEST FAIL: qtcReadConfig could not reload the snapshot.\n");
+        return 1;
+    }
+    editor->setWidgetOptions(loaded);
+    Options readback;
+    qtcDefaultSettings(&readback);
+    editor->setOptions(readback);
+    if (!writeSelfTestSnapshot(readbackPath, readback, defaults)) {
+        std::fprintf(stderr, "SELF-TEST FAIL: could not write config read/UI round-trip snapshot.\n");
+        return 1;
+    }
+    const QByteArray readbackBytes = readSelfTestFile(readbackPath);
+    if (readbackBytes != expected) {
+        std::fprintf(stderr, "SELF-TEST FAIL: config read/UI round-trip lost settings.\n");
+        printSelfTestDiff(expected, readbackBytes);
+        return 1;
+    }
+
+    editor->setWidgetOptions(sample);
+    if (!editor->saveStandalone()) {
+        std::fprintf(stderr, "SELF-TEST FAIL: standalone save returned false.\n");
+        return 1;
+    }
+    const QString savedPath = QDir(configDir).filePath(QStringLiteral("stylerc"));
+    const QByteArray saved = readSelfTestFile(savedPath);
+    if (saved != expected) {
+        std::fprintf(stderr, "SELF-TEST FAIL: standalone save did not preserve the UI settings.\n");
+        printSelfTestDiff(expected, saved);
+        std::fprintf(stderr, "Expected: %s\nSaved: %s\n", qPrintable(expectedPath), qPrintable(savedPath));
+        return 1;
+    }
+
+    std::printf("UI pages: %d\n", navigation->topLevelItemCount());
+    std::printf("Stack pages: %d\n", pages->count());
+    std::printf("Options/UI/config/save round-trip: PASS\n");
+    std::printf("QT6 FULL EDITOR SELF-TEST: PASS\n");
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+    const bool selfTest = argc == 2 && QByteArray(argv[1]) == "--self-test";
     const bool live = argc == 1 || (argc == 2 && QByteArray(argv[1]) == "--live");
-    if (!live && (argc != 3 || QByteArray(argv[1]) != "--profile")) {
-        std::fprintf(stderr, "Usage: %s [--live | --profile DIRECTORY]\n", argv[0]);
+    if (!selfTest && !live && (argc != 3 || QByteArray(argv[1]) != "--profile")) {
+        std::fprintf(stderr, "Usage: %s [--live | --profile DIRECTORY | --self-test]\n", argv[0]);
         return 2;
     }
     QString confDir, dataDir;
-    if (live) {
+    std::unique_ptr<QTemporaryDir> selfTestRoot;
+    if (selfTest) {
+        selfTestRoot = std::make_unique<QTemporaryDir>();
+        if (!selfTestRoot->isValid()) {
+            std::fprintf(stderr, "Cannot create self-test directory\n");
+            return 2;
+        }
+        confDir = QDir(selfTestRoot->path()).filePath(QStringLiteral("config/qtcurve"));
+        dataDir = QDir(selfTestRoot->path()).filePath(QStringLiteral("data"));
+    } else if (live) {
         // Match QtCurve's XDG lookup rules, including rejection of relative paths.
         auto xdgHome = [](const char *name, const QString &fallback) {
             const QString value = qEnvironmentVariable(name);
@@ -699,7 +902,11 @@ int main(int argc, char **argv)
             (dataDirs.isEmpty() ? QByteArray("/usr/local/share:/usr/share") : dataDirs));
 
     QApplication app(argc, argv);
+#ifdef QTC_QT6_FULL_STANDALONE
+    app.setApplicationName(QStringLiteral("qtcurve-configurator"));
+#else
     app.setApplicationName(QStringLiteral("qtcurve-configurator-kf6"));
+#endif
     app.setProperty("qtcUnifiedStandalone", true);
     const QDir appDir(QCoreApplication::applicationDirPath());
     QCoreApplication::addLibraryPath(appDir.filePath(QStringLiteral("plugins")));
@@ -708,10 +915,14 @@ int main(int argc, char **argv)
         QMessageBox::critical(nullptr, QObject::tr("QtCurve"), QObject::tr("Cannot load the Qt6 style plugin."));
         return 1;
     }
-    // Use QtCurve for the configurator itself, not just as a plugin availability check.
-    // QApplication takes ownership of the style pointer.
+    // QApplication owns the style; the full editor and its live preview now
+    // use the same QtCurve implementation as the KF6 frontend.
     QApplication::setStyle(qtCurveStyle.release());
 
+    std::unique_ptr<QWidget> editor;
+#ifdef QTC_QT6_FULL_STANDALONE
+    editor.reset(new QtCurveConfig(nullptr));
+#else
     QString modulePath = appDir.filePath(QStringLiteral("kstyle_qtcurve6_config.so"));
     if (!QFileInfo::exists(modulePath)) {
         const QString pluginRoot = QLibraryInfo::path(QLibraryInfo::PluginsPath);
@@ -733,7 +944,8 @@ int main(int argc, char **argv)
         QMessageBox::critical(nullptr, QObject::tr("QtCurve"), module.errorString());
         return 1;
     }
-    std::unique_ptr<QWidget> editor(factory(nullptr));
+    editor.reset(factory(nullptr));
+#endif
     bool ready = false;
     if (!editor || !QMetaObject::invokeMethod(editor.get(), "standaloneReady", Qt::DirectConnection,
                                               Q_RETURN_ARG(bool, ready)) || !ready) {
@@ -741,6 +953,15 @@ int main(int argc, char **argv)
             QObject::tr("Cannot initialize the configurator. Check the session D-Bus and close other QtCurve editors."));
         return 1;
     }
+#ifdef QTC_QT6_FULL_STANDALONE
+    if (selfTest)
+        return runFullEditorSelfTest(static_cast<QtCurveConfig *>(editor.get()), confDir);
+#else
+    if (selfTest) {
+        std::fprintf(stderr, "--self-test is available only in the full Qt6 configurator.\n");
+        return 2;
+    }
+#endif
     const QString themeRoot = QDir(dataDir).filePath(QStringLiteral("themes/QtCurve-Unified"));
     ConfigDialog dialog(editor.release(), config, themeRoot, live);
     dialog.exec();

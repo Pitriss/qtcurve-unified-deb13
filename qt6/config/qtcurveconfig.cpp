@@ -1214,11 +1214,13 @@ QtCurveConfig::QtCurveConfig(QWidget *parent)
 
     setupStack();
 
-    if (kwin->ok()) {
+    const bool standalone = qApp->property("qtcUnifiedStandalone").toBool();
+    if (kwin->ok() || standalone) {
         Options currentStyle;
         Options defaultStyle;
 
-        kwin->load(nullptr);
+        if (kwin->ok())
+            kwin->load(nullptr);
         qtcDefaultSettings(&defaultStyle);
         if (!qtcReadConfig(nullptr, &currentStyle, &defaultStyle))
             currentStyle = defaultStyle;
@@ -1264,7 +1266,7 @@ void QtCurveConfig::save()
 
 bool QtCurveConfig::standaloneReady() const
 {
-    return kwin->ok();
+    return kwin->ok() || qApp->property("qtcUnifiedStandalone").toBool();
 }
 
 bool QtCurveConfig::saveStandalone()
@@ -1276,7 +1278,7 @@ bool QtCurveConfig::saveStandalone()
 
 bool QtCurveConfig::saveImpl(bool standalone)
 {
-    if (!kwin->ok())
+    if (!kwin->ok() && !standalone)
         return false;
 
     Options opts = presets[currentText].opts;
@@ -1353,7 +1355,7 @@ bool QtCurveConfig::saveImpl(bool standalone)
 
 void QtCurveConfig::defaults()
 {
-    if(!kwin->ok())
+    if (!kwin->ok() && !qApp->property("qtcUnifiedStandalone").toBool())
         return;
 
     int index=-1;
@@ -2699,7 +2701,7 @@ void QtCurveConfig::savePreset()
 
 bool QtCurveConfig::savePreset(const QString &name)
 {
-    if(!kwin->ok())
+    if (!kwin->ok() && !qApp->property("qtcUnifiedStandalone").toBool())
         return false;
 
     QString fname=QString(name).replace(' ', '_');
@@ -3003,7 +3005,7 @@ void QtCurveConfig::exportPreset()
     if (!file.isEmpty()) {
         bool rv = [&] {
             std::unique_ptr<KZip> zip(compressed ? new KZip(file) : nullptr);
-            if (zip && zip->open(QIODevice::WriteOnly))
+            if (zip && !zip->open(QIODevice::WriteOnly))
                 return false;
             std::unique_ptr<QTemporaryFile> temp(
                 compressed ? new QTemporaryFile() : nullptr);
@@ -3049,19 +3051,22 @@ void QtCurveConfig::exportPreset()
                 return false;
             kwin->save(&cfg);
             if (compressed) {
-                zip->addLocalFile(temp->fileName(), themeName + EXTENSION);
-                if (!bgndImageName.isEmpty())
-                    zip->addLocalFile(bgndImageName,
-                                      opts.bgndImage.pixmap.file);
-                if (!menuBgndImageName.isEmpty())
-                    zip->addLocalFile(menuBgndImageName,
-                                      opts.menuBgndImage.pixmap.file);
-                if (!bgndPixmapName.isEmpty())
-                    zip->addLocalFile(bgndPixmapName, opts.bgndPixmap.file);
-                if (!menuBgndPixmapName.isEmpty())
-                    zip->addLocalFile(menuBgndPixmapName,
-                                      opts.menuBgndPixmap.file);
-                zip->close();
+                if (!zip->addLocalFile(temp->fileName(), themeName + EXTENSION))
+                    return false;
+                if (!bgndImageName.isEmpty() &&
+                    !zip->addLocalFile(bgndImageName, opts.bgndImage.pixmap.file))
+                    return false;
+                if (!menuBgndImageName.isEmpty() &&
+                    !zip->addLocalFile(menuBgndImageName, opts.menuBgndImage.pixmap.file))
+                    return false;
+                if (!bgndPixmapName.isEmpty() &&
+                    !zip->addLocalFile(bgndPixmapName, opts.bgndPixmap.file))
+                    return false;
+                if (!menuBgndPixmapName.isEmpty() &&
+                    !zip->addLocalFile(menuBgndPixmapName, opts.menuBgndPixmap.file))
+                    return false;
+                if (!zip->close())
+                    return false;
             }
             return true;
         }();
@@ -3573,7 +3578,7 @@ void QtCurveConfig::setWidgetOptions(const Options &opts)
     dlgOpacity->setValue(opts.dlgOpacity);
     menuBgndImage->setCurrentIndex(opts.menuBgndImage.type);
     menuBgndOpacity->setValue(opts.menuBgndOpacity);
-    dropShadowSize->setValue(qtcX11ShadowSize());
+    dropShadowSize->setValue(opts.shadowSize);
     dwtAppearance->setCurrentIndex(opts.dwtAppearance);
     tooltipAppearance->setCurrentIndex(opts.tooltipAppearance);
     dwtBtnAsPerTitleBar->setChecked(opts.dwtSettings&DWT_BUTTONS_AS_PER_TITLEBAR);

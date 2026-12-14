@@ -408,8 +408,13 @@ class ThemeTests(unittest.TestCase):
         for value in ('999,0,0', '-1,2,3', '0,0', '#12345'):
             with self.assertRaises(ValueError):
                 mod.rgb(value)
-        with self.assertRaises(ValueError):
-            mod.Theme({}, {})
+
+    def test_missing_palette_uses_builtin_defaults(self):
+        theme = mod.Theme({}, {})
+        css = theme.render()
+        self.assertIn('@define-color qtc_window', css)
+        self.assertTrue(any('No complete desktop palette was found' in warning
+                            for warning in theme.warnings))
 
     def test_config_resolution(self):
         with tempfile.TemporaryDirectory() as tmp:
