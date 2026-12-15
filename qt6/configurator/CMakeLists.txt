@@ -61,7 +61,7 @@ install(FILES qtcurve-configurator.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(PROGRAMS "${PROJECT_SOURCE_DIR}/gtk3/generate-theme.py"
   DESTINATION ${CMAKE_INSTALL_DATADIR}/qtcurve)
-install(FILES README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/qtcurve-configurator)
+install(FILES README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/qtcurve-qt6-configurator)
 
 # One command runs source-level option/UI parity checks, GTK generator tests,
 # and a headless Qt6 editor round-trip/save smoke test.

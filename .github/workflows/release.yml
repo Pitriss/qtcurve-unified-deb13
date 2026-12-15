@@ -1,0 +1,113 @@
+name: Debian 13 release
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Debian 13 ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      ARCH: ${{ matrix.arch }}
+      QTC_RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build, test and package from the tagged tree
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$QTC_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$QTC_RELEASE_TAG^{commit}")"
+          mkdir -p .log .tmp release-artifacts
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src -e ARCH -e QTC_RELEASE_TAG -e JOBS=2 -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src debian:13 bash -Eeuo pipefail -c '
+            test "$(dpkg --print-architecture)" = "$ARCH"
+            bash packaging/install-build-deps.sh
+            bash packaging/build-deb13.sh
+            output=".tmp/build-deb13-full/debs-release-1.9.0~rc1+unified.${QTC_RELEASE_TAG}-1~deb13u1"
+            (cd "$output" && sha256sum -c SHA256SUMS)
+            mkdir -p "release-artifacts/$ARCH"
+            cp -a "$output"/. "release-artifacts/$ARCH/"
+          '
+      - name: Install and test the actual DEBs in a fresh Debian 13 container
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE/release-artifacts/$ARCH:/packages:ro" -v "$GITHUB_WORKSPACE/packaging/test-installed-debs.sh:/test-installed-debs.sh:ro" -e QTC_DISPOSABLE_TEST_CONTAINER=yes debian:13 bash /test-installed-debs.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debian13-${{ matrix.arch }}
+          path: release-artifacts/${{ matrix.arch }}/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs-${{ matrix.arch }}
+          path: .log/*.log
+          if-no-files-found: ignore
+  publish:
+    name: Publish normal release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: debian13-amd64
+          path: packages/amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: debian13-arm64
+          path: packages/arm64
+      - name: Verify and publish both architectures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          shopt -s nullglob
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
+          version="1.9.0~rc1+unified.${TAG}-1~deb13u1"
+          mkdir -p assets
+          for arch in amd64 arm64; do
+            (cd "packages/$arch" && sha256sum -c SHA256SUMS)
+            debs=(packages/"$arch"/*_"$arch".deb)
+            common=(packages/"$arch"/*_all.deb)
+            test "${#debs[@]}" = 10
+            test "${#common[@]}" = 1
+            for deb in "${debs[@]}" "${common[@]}"; do
+              test "$(dpkg-deb -f "$deb" Version)" = "$version"
+            done
+            cp "${debs[@]}" assets/
+          done
+          common_amd64=(packages/amd64/*_all.deb)
+          common_arm64=(packages/arm64/*_all.deb)
+          test "$(basename "${common_amd64[0]}")" = "$(basename "${common_arm64[0]}")"
+          diff <(dpkg-deb -f "${common_amd64[0]}") <(dpkg-deb -f "${common_arm64[0]}")
+          cp "${common_amd64[0]}" assets/
+          (cd assets && sha256sum *_amd64.deb *_all.deb > SHA256SUMS-amd64 && sha256sum *_arm64.deb *_all.deb > SHA256SUMS-arm64)
+          test -f "packaging/release-notes/$TAG.md"
+          gh release create "$TAG" assets/* --verify-tag --title "QtCurve Unified ${TAG#v}" --notes-file "packaging/release-notes/$TAG.md"

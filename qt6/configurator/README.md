@@ -19,15 +19,20 @@ to open or save the QtCurve editor.
 
 ## Build
 
+For a Qt6-only build without KDE Frameworks, disable the legacy Qt4/Qt5 targets
+and both KDE-backed Qt6 frontends. The top-level build will then skip KDE PO
+installation instead of requiring ECM or KF6 I18n.
+
 ```sh
-cmake -S . -B build -DQTC_QT6_ENABLE_KDE=OFF -DQTC_QT6_ENABLE_STANDALONE_CONFIGURATOR=ON
+cmake -S . -B build -DENABLE_QT4=OFF -DENABLE_QT5=OFF -DENABLE_QT6=ON -DENABLE_GTK2=OFF -DQTC_QT6_ENABLE_KDE=OFF -DQTC_QT6_ENABLE_KF6_CONFIGURATOR=OFF -DQTC_QT6_ENABLE_STANDALONE_CONFIGURATOR=ON
 cmake --build build --target qtcurve-configurator
 ```
 
-On Debian, install the additional archive development dependency with:
+On Debian, install the additional private-header and archive development
+dependencies with:
 
 ```sh
-sudo apt-get install libarchive-dev
+sudo apt-get install qt6-base-private-dev libarchive-dev
 ```
 
 The standalone configurator also requires Qt6 Widgets, Qt6 Svg, Qt6 DBus, and

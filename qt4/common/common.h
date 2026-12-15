@@ -653,6 +653,9 @@ typedef enum {
     ALIGN_RIGHT
 } EAlign;
 
+// Keep QtCurve gradient symbols separate from those of the host application.
+namespace QtCurve {
+
 struct GradientStop {
     GradientStop(double p=0.0, double v=0.0, double a=1.0) : pos(p), val(v), alpha(a) { }
 
@@ -674,6 +677,8 @@ struct GradientStop {
            alpha;
 };
 
+} // namespace QtCurve
+
 typedef struct
 {
     int titleHeight,
@@ -681,6 +686,8 @@ typedef struct
         bottom,
         sides;
 } WindowBorders;
+
+namespace QtCurve {
 
 struct GradientStopCont : public std::set<GradientStop>
 {
@@ -715,6 +722,13 @@ struct Gradient {
     EGradientBorder border;
     GradientStopCont stops;
 };
+
+} // namespace QtCurve
+
+// Preserve source compatibility without exporting unqualified class symbols.
+using QtCurve::Gradient;
+using QtCurve::GradientStop;
+using QtCurve::GradientStopCont;
 
 #define USE_CUSTOM_SHADES(A) ((A).customShades[0]>0.00001)
 #define USE_CUSTOM_ALPHAS(A) ((A).customAlphas[0]>0.00001)
